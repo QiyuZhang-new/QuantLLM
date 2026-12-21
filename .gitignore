@@ -8,6 +8,7 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+!web/dist/
 .env
 .DS_Store
 web/node_modules/

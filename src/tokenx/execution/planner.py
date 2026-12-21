@@ -217,6 +217,41 @@ class TaskExecutionManager:
             return True, "FAILED"
         return False, None
 
+    def plan_live_call(self, estimate, balances, book, budget_u, max_price_ticks, auto_buy):
+        """Single-model DEADLINE execution. One protected IOC per price level.
+
+        A single worst-price order could require more cash on hold than the
+        entire sweep costs. Splitting at level boundaries keeps exact budgets usable.
+        """
+        iid = book["instrument_id"]
+        free = balances["positions"][iid]["free_ic"]
+        need = compute_worst_case_ic(estimate.input_upper, estimate.output_cap)
+        lots = ceil_div(max(0, need - free), self.lot_ic)
+        asks = [a for a in book["asks"] if a["price_ticks"] <= max_price_ticks]
+        filled, cost, worst = self.router.sweep_ask_cost(asks, lots)
+        reason = None
+        if book["phase"] != "CLOB":
+            reason = "MARKET_CLOSED"
+        elif lots and not auto_buy:
+            reason = "INSUFFICIENT_IC"
+        elif filled < lots:
+            reason = "PRICE_LIMIT" if len(asks) < len(book["asks"]) else "INSUFFICIENT_DEPTH"
+        elif cost > min(budget_u, balances["cash_free_u"]):
+            reason = "BUDGET_OR_CASH_EXCEEDED"
+        orders = []
+        remaining = lots
+        for level in asks:
+            if reason or not remaining:
+                break
+            qty = min(level["qty_lots"], remaining)
+            orders.append({"instrument_id": iid, "type": "LIMIT", "tif": "IOC", "side": "BUY",
+                           "price_ticks": level["price_ticks"], "qty_lots": qty})
+            remaining -= qty
+        return {"instrument_id": iid, "input_upper": estimate.input_upper, "output_cap": estimate.output_cap,
+                "required_ic": need, "free_ic": free, "buy_lots": lots, "executable_lots": filled,
+                "estimated_cost_u": cost if filled == lots else None, "worst_ticks": worst,
+                "orders": orders, "reason": reason}
+
     def plan_actions_for_task(
         self,
         mt: ManagedTask,

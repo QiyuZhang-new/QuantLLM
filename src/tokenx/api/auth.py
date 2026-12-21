@@ -129,10 +129,7 @@ class AuthManager:
         """Allow empty Origin (non-browser CLI) or same-origin loopback origins."""
         if not origin:
             return True
-        if origin.startswith("http://127.0.0.1") or origin.startswith("http://localhost"):
-            if host and (origin == f"http://{host}" or origin.startswith("http://127.0.0.1:") or origin.startswith("http://localhost:")):
-                return True
-        return False
+        return bool(host and host.split(":")[0] in ("127.0.0.1", "localhost") and origin == f"http://{host}")
 
     def verify_write_csrf(self, sess: SessionInfo, csrf_header: Optional[str], origin: Optional[str], host: Optional[str]) -> Tuple[bool, str]:
         if not self.is_valid_origin(origin, host):

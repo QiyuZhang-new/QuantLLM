@@ -5,7 +5,8 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -344,6 +345,22 @@ def load_contracts_catalog(path: Optional[Path] = None) -> Dict[str, Any]:
             raise ConfigError(f"Duplicate or missing endpoint_id in contracts.yaml: {eid!r}")
         seen_ep.add(eid)
     return data
+
+
+def paper_config(models: List[str]) -> ResolvedConfig:
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    expiry = (start + timedelta(days=32)).replace(day=1)
+    instruments = [
+        {"id": f"TX{sha256_hex(model.encode())[:10].upper()}-{start:%Y%m}",
+         "model": model, "ref_ticks": 100}
+        for model in models
+    ]
+    return load_config("paper_live", override_dict={
+        "start": start.isoformat(), "expiry": expiry.isoformat(), "instruments": instruments,
+        "risk": {"max_open_orders_per_account": max(64, len(models) + 16)},
+        "sources": {"live_enabled": True, "inference": "openai-compatible", "quote": "paper"},
+    })
 
 
 def load_config(

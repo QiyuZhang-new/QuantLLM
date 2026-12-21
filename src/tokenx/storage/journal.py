@@ -224,8 +224,8 @@ class EventJournal:
         body_json = canonical_json(envelope)
         reply_json = canonical_json(reply)
 
-        self.conn.execute("BEGIN IMMEDIATE")
         try:
+            self.conn.execute("BEGIN IMMEDIATE")
             self.conn.execute(
                 "INSERT INTO commands(run_id, cmd_seq, command_id, ts_ms, actor_id, idem_key, fingerprint, "
                 "body_json, reply_json, first_seq, last_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -248,10 +248,12 @@ class EventJournal:
                         (run_id, ob["reservation_id"], cmd_seq, ob["state"], ob.get("request_ref", "{}")),
                     )
                 elif op == "update_state":
-                    self.conn.execute(
+                    updated = self.conn.execute(
                         "UPDATE outbox SET state = ? WHERE run_id = ? AND reservation_id = ?",
                         (ob["state"], run_id, ob["reservation_id"]),
                     )
+                    if updated.rowcount != 1:
+                        raise JournalWriteError("Missing reservation outbox row")
             for tm in (timer_ops or []):
                 if tm["op"] == "schedule":
                     self.conn.execute(
@@ -270,7 +272,8 @@ class EventJournal:
             )
             self.conn.execute("COMMIT")
         except Exception as exc:
-            self.conn.execute("ROLLBACK")
+            if self.conn.in_transaction:
+                self.conn.execute("ROLLBACK")
             raise JournalWriteError(f"Failed committing cmd_seq={cmd_seq}: {exc}") from exc
 
         if self.fault_hook:

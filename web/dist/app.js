@@ -1,5 +1,5 @@
 /**
- * TokenX 5-page Offline Trading Terminal Controller (§12.1–12.4).
+ * TokenX Trading Terminal Controller (§12.1–12.4).
  * Zero fake data: all books, trades, bars, tasks, decisions, and ledgers come directly from the C++20 engine via REST + WS.
  */
 import {
@@ -7,6 +7,7 @@ import {
   formatU, formatYuan, newIdemKey, notionalU, parseStrictPositiveInt,
 } from "/format.js";
 import { TokenXWsClient } from "/ws_client.js";
+import { bindLive } from "/live.js";
 import { drawDepthChart, drawKlineChart, drawLineSeriesChart } from "/charts.js";
 
 const state = {
@@ -65,6 +66,8 @@ async function apiFetch(url, opts = {}) {
   }
   return data;
 }
+
+const live = bindLive(state, apiFetch, apiBasePrefix);
 
 const wsClient = new TokenXWsClient({
   onStatus(cls, text) {
@@ -267,6 +270,13 @@ async function loadActiveRunAndConnect() {
   $("run-id-tag").textContent = state.runId;
   $("speed-select").value = String(state.runState.speed);
 
+  live.reset();
+  document.body.classList.toggle("paper-live", Boolean(state.runState.live_enabled));
+  if (state.runState.live_enabled) {
+    const catalog = await apiFetch(`${apiBasePrefix()}/instruments`);
+    state.instruments = Object.fromEntries(catalog.instruments.map(i => [i.id, i]));
+    if (!state.instruments[state.instrumentId]) state.instrumentId = catalog.instruments[0]?.id;
+  }
   connectWs();
   await refreshAllCurrentPage();
 }
@@ -393,6 +403,7 @@ async function refreshAllCurrentPage() {
   if (state.page === "strategies") await refreshStrategiesPage();
   if (state.page === "indices") await refreshIndicesPage();
   if (state.page === "control") await refreshControlPage();
+  live.activate();
   renderAll();
 }
 
@@ -400,7 +411,7 @@ async function refreshAllCurrentPage() {
 
 function renderTopbar() {
   const rs = state.runState;
-  const ts = state.replayId ? (state.replayInfo?.ts_ms || rs?.ts_ms) : rs?.ts_ms;
+  const ts = state.replayId ? (state.replayInfo?.ts_ms || rs?.ts_ms) : rs?.live_enabled ? Date.now() : rs?.ts_ms;
   $("clock-bj").textContent = formatBJ(ts);
   $("clock-rem").textContent = rs?.expiry_ms ? formatRemaining(rs.expiry_ms - (ts || 0)) : "--";
 
@@ -412,6 +423,7 @@ function renderTopbar() {
 
   const pp = $("btn-play-pause");
   if (rs) {
+    $("clock-quick").classList.toggle("hidden", Boolean(rs.live_enabled));
     pp.textContent = rs.paused ? "▶ 继续" : "⏸ 暂停";
     pp.disabled = Boolean(state.replayId) || state.auth.role !== "operator";
     $("btn-step").disabled = Boolean(state.replayId) || state.auth.role !== "operator";
@@ -879,6 +891,7 @@ function switchPage(page, updateUrl = true) {
   if (page === "strategies") refreshStrategiesPage();
   if (page === "indices") refreshIndicesPage();
   if (page === "control") refreshControlPage();
+  live.activate();
   renderAll();
 }
 
@@ -949,6 +962,8 @@ function bindEvents() {
   // Account switch
   $("account-select").addEventListener("change", async (e) => {
     state.accountId = e.target.value;
+    live.reset();
+    live.activate();
     syncUrlState();
     connectWs();
     await refreshAccountData();
@@ -962,6 +977,7 @@ function bindEvents() {
     if (!card) return;
     state.instrumentId = card.dataset.inst;
     syncUrlState();
+    if (state.runState.live_enabled) await refreshAllCurrentPage();
     await refreshBars();
     renderAll();
   });
@@ -1261,6 +1277,7 @@ function bindEvents() {
       });
       wsClient.disconnect();
       state.replayId = rep.replay_id;
+      live.reset();
       state.replayInfo = rep;
       $("btn-seek-replay").classList.remove("hidden");
       $("replay-info").textContent = `已进入只读回放 ${rep.replay_id} · 命令边界 actual_seq=${rep.actual_seq} / max_seq=${rep.max_seq}`;
@@ -1291,6 +1308,7 @@ function bindEvents() {
     await refreshAllCurrentPage();
   });
 
+  setInterval(() => { if (state.runState?.live_enabled && !state.replayId) renderTopbar(); }, 1000);
   window.addEventListener("resize", () => throttledRender());
 }
 

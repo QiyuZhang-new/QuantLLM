@@ -82,11 +82,42 @@ def validate_run_id(run_id: str) -> str:
     return run_id
 
 
+def validate_live_request(body, confirm=False):
+    d = _require_dict(body)
+    fields = {"instrument_id", "prompt", "budget_u", "max_price_ticks", "output_cap", "auto_buy"}
+    if confirm:
+        fields.add("confirm_live")
+        if d.get("confirm_live") is not True:
+            raise ValidationError("CONFIRM_REQUIRED", "请明确确认真实调用。", status_code=403)
+    if set(d) - fields:
+        raise ValidationError("UNKNOWN_FIELDS", "Unsupported live request fields")
+    prompt = _req_str(d, "prompt")
+    try:
+        size = len(prompt.encode("utf-8"))
+    except UnicodeError:
+        raise ValidationError("BAD_PROMPT", "Invalid UTF-8") from None
+    if size > 32_768:
+        raise ValidationError("BAD_PROMPT", "Prompt exceeds 32768 bytes")
+    return {"instrument_id": _req_str(d, "instrument_id", pattern=ENTITY_ID_RE), "prompt": prompt,
+            "budget_u": _req_int(d, "budget_u", 1), "max_price_ticks": _req_int(d, "max_price_ticks", 1, 100000),
+            "output_cap": _req_int(d, "output_cap", 1, 8192), "auto_buy": _req_bool(d, "auto_buy")}
+
+
+def validate_reconciliation(body):
+    d = _require_dict(body)
+    _reject_unknown(d, {"used_ic", "confirmed"})
+    if d.get("confirmed") is not True:
+        raise ValidationError("CONFIRM_REQUIRED", "Confirm verified IC before reconciling")
+    return _req_int(d, "used_ic", 0)
+
+
 def validate_run_request(body: Any) -> Dict[str, Any]:
     d = _require_dict(body)
     allowed = {"scenario", "seed", "mode", "market_mode", "config_version", "run_id", "pause_at"}
     _reject_unknown(d, allowed)
     scenario = _req_str(d, "scenario", default="classroom", pattern=ENTITY_ID_RE)
+    if scenario == "paper_live":
+        raise ValidationError("LIVE_DISABLED", "Use the local PAPER launcher", status_code=403)
     seed = _req_int(d, "seed", lo=0, hi=2**31 - 1, default=42)
     mode = _req_str(d, "mode", default="SIM")
     if mode not in ("SIM", "PAPER"):
@@ -313,6 +344,11 @@ def build_openapi_spec() -> Dict[str, Any]:
             "/runs/{run_id}/bars": {"get": {"summary": "OHLCV + VWAP bars (1m/5m/1h/1d Asia/Shanghai)", "responses": {"200": {"description": "Bars"}}}},
             "/runs/{run_id}/quotes": {"get": {"summary": "External provider quotes & freshness", "responses": {"200": {"description": "Quotes"}}}},
             "/runs/{run_id}/indices": {"get": {"summary": "TPI fixed-workload cost indices", "responses": {"200": {"description": "Indices"}}}},
+            "/runs/{run_id}/live": {"get": {"summary": "PAPER model contracts and buyer inventory", "responses": {"200": {"description": "Market"}}}},
+            "/runs/{run_id}/live/estimate": {"post": {"summary": "Preview IC and protected IOC costs", "responses": {"200": {"description": "Estimate"}}}},
+            "/runs/{run_id}/live/calls": {"post": {"summary": "Confirm one real delivery with Idempotency-Key", "responses": {"202": {"description": "Submitted"}, "200": {"description": "Existing task or blocked purchase"}}}},
+            "/runs/{run_id}/live/calls/{task_id}": {"get": {"summary": "Private answer and settlement", "responses": {"200": {"description": "Delivery"}}}},
+            "/runs/{run_id}/live/calls/{task_id}/reconcile": {"post": {"summary": "Operator reconciliation of verified IC", "responses": {"200": {"description": "Resolved"}}}},
             "/runs/{run_id}/orders": {
                 "get": {"summary": "Query authorized orders", "responses": {"200": {"description": "Orders"}}},
                 "post": {"summary": "Place LIMIT or protected MARKET order", "responses": {"201": {"description": "Order applied"}}},

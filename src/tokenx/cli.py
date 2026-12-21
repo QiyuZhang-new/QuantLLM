@@ -3,11 +3,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
+from uuid import uuid4
 
 from tokenx.api.server import TokenXServer
+from tokenx.adapters import gateway
+from tokenx.adapters.provider import OpenAICompatibleProvider, PREFERRED, ProviderDisabledError
+from tokenx.runtime.service import RunManager
 from tokenx.config import ROOT_DIR, load_config
 from tokenx.runtime.replay import recover_engine_from_journal, verify_replay
 from tokenx.runtime.sequencer import RunRuntime
@@ -111,8 +116,49 @@ def cmd_export_openapi(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_doctor(args):
+    models = OpenAICompatibleProvider.from_env().discover()
+    print(json.dumps({"models": models, "count": len(models), "generation_requests": 0}, ensure_ascii=False))
+    return 0
+
+
+def cmd_live_smoke(args):
+    if os.getenv("CONFIRM_LIVE") != "1":
+        print("需要 CONFIRM_LIVE=1，未请求网关。", file=sys.stderr)
+        return 2
+    provider = OpenAICompatibleProvider.from_env()
+    if provider.base_url != gateway.LOCAL or provider.ssh_host not in (None, "", "zqy-ubuntu-server"):
+        raise ProviderDisabledError("SMOKE_REQUIRES_LOCAL_MY_API")
+    manager = RunManager()
+    try:
+        rt = manager.open_paper(provider, "smoke-" + uuid4().hex)
+        choice = next((i for i in rt.cfg.instruments if i.model in PREFERRED), None)
+        if not choice:
+            raise ProviderDisabledError("NO_QODER_CANDIDATE")
+        result = rt.live.submit({"instrument_id": choice.id, "prompt": "只回复 TOKENX_OK",
+                                 "budget_u": 100000, "max_price_ticks": 100, "output_cap": 64,
+                                 "auto_buy": True, "confirm_live": True}, "BUYER", "one-shot")
+        rt.live.shutdown()
+        result = rt.live.status(result["task_id"], "BUYER")
+        audit = json.loads(rt.engine.audit_summary_json())
+        replay = verify_replay(rt.journal, rt.run_id, audit["state_digest"])
+        answer_ok = (result["answer"] or "").strip() == "TOKENX_OK"
+        print(json.dumps({"run_id": rt.run_id, "model": choice.model, "task_id": result["task_id"],
+                          "matched_TOKENX_OK": answer_ok, "state": result["state"], "reason": result["reason"],
+                          "trades": result["trades"], "virtual_cost_u": result["cost_u"],
+                          "usage": result.get("reported"), "upstream_credit": result.get("upstream_credit"),
+                          "settlement": result["reservation"],
+                          "position": result["position"], "audit_ok": audit["ok"], "replay_ok": replay.ok},
+                         ensure_ascii=False, indent=2))
+        return 0 if (answer_ok and result["state"] == "SETTLED" and result["trades"] and
+                     audit["ok"] and replay.ok and result["reservation"]["charged_u"] == 0) else 1
+    finally:
+        manager.shutdown()
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     storage = Path(args.storage_dir) if args.storage_dir else _default_storage()
+    paper = args.cmd == "paper"
     srv = TokenXServer(
         host=args.host,
         port=args.port,
@@ -120,6 +166,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
         initial_scenario=args.scenario,
         seed=args.seed,
         days_override=args.days,
+        live_provider=OpenAICompatibleProvider.from_env() if paper else None,
+        paper_run_id=os.getenv("TOKENX_PAPER_RUN") if paper else None,
     )
     rt = srv.run_manager.active_run
     op_cred = srv.auth.get_credential_by_role("operator")
@@ -127,12 +175,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
     ob_cred = srv.auth.get_credential_by_role("observer")
 
     print("=" * 72)
-    print("TokenX Trading System Demo (Offline P0 Sandbox)")
+    print("TokenX PAPER · 真实推理，虚拟资金" if paper else "TokenX Trading System Demo (Offline P0 Sandbox)")
     print("=" * 72)
     print(f"URL:            http://{args.host}:{srv.actual_port}/")
     print(f"Active Run ID:  {rt.run_id if rt else 'none'}")
     print(f"Scenario:       {args.scenario} (seed={args.seed}, paused={rt.paused if rt else None})")
-    print(f"Data Mode:      OFFLINE (quotes=fixture, inference=mock, live_enabled=false)")
+    if paper:
+        print("真实调用需逐次确认，可能消耗上游额度。")
+    else:
+        print("Data Mode:      OFFLINE (quotes=fixture, inference=mock, live_enabled=false)")
     print(f"Journal Dir:    {rt.run_dir if rt else storage}")
     print("-" * 72)
     print("Local Startup Credentials (private terminal only, not logged to disk):")
@@ -197,8 +248,19 @@ def main(argv=None) -> int:
     p_srv.add_argument("--days", type=int, default=None)
     p_srv.set_defaults(func=cmd_serve)
 
+    paper = sub.add_parser("paper", help="Explicitly enable real inference in local PAPER")
+    paper.add_argument("--port", type=int, default=8000)
+    paper.add_argument("--storage-dir", default=None)
+    paper.set_defaults(func=cmd_serve, host="127.0.0.1", scenario="paper_live", seed=42, days=None)
+    sub.add_parser("doctor", help="Authenticated model discovery only").set_defaults(func=cmd_doctor)
+    sub.add_parser("live-smoke", help="One confirmed local Qoder generation").set_defaults(func=cmd_live_smoke)
+
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except ProviderDisabledError as exc:
+        print(f"网关不可用或未启用 ({exc})", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

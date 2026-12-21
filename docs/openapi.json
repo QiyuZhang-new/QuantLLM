@@ -187,6 +187,59 @@
         }
       }
     },
+    "/runs/{run_id}/live": {
+      "get": {
+        "summary": "PAPER model contracts and buyer inventory",
+        "responses": {
+          "200": {
+            "description": "Market"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/live/estimate": {
+      "post": {
+        "summary": "Preview IC and protected IOC costs",
+        "responses": {
+          "200": {
+            "description": "Estimate"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/live/calls": {
+      "post": {
+        "summary": "Confirm one real delivery with Idempotency-Key",
+        "responses": {
+          "202": {
+            "description": "Submitted"
+          },
+          "200": {
+            "description": "Existing task or blocked purchase"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/live/calls/{task_id}": {
+      "get": {
+        "summary": "Private answer and settlement",
+        "responses": {
+          "200": {
+            "description": "Delivery"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/live/calls/{task_id}/reconcile": {
+      "post": {
+        "summary": "Operator reconciliation of verified IC",
+        "responses": {
+          "200": {
+            "description": "Resolved"
+          }
+        }
+      }
+    },
     "/runs/{run_id}/orders": {
       "get": {
         "summary": "Query authorized orders",

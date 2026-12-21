@@ -1,8 +1,23 @@
 # TokenX · 限期大模型推理额度交易所与量化交易系统
 
-基于 [TokenX-Design.md](TokenX-Design.md) 实现的核心 TokenX 交易系统离线可交付 Demo（完整覆盖 P0 交付规格及 P1 离线 OpenRouter/TPI 适配与自托管门控契约）。
+基于 [TokenX-Design.md](TokenX-Design.md) 实现的推理额度交易终端。支持离线市场仿真，以及在 `paper_live` 场景中用虚拟资金购买模型额度、调用已授权的兼容网关并按真实用量交割。
 
-> **沙盒声明**：系统默认完全离线运行，所有账户资金、额度与价格均为课程仿真虚拟资产；不接入真实资金，不要求外部 API Key，不产生任何付费外网调用。
+> **默认离线。** `make demo`、SIM、历史回放和机器人使用 Mock。资金、报价和 IC 都是课堂虚拟资产。仅在显式启动 PAPER 并确认真实调用后才会生成内容，可能消耗真实上游权益。请勿把网关密钥输入网页。
+
+## 真实推理快速启动
+
+本机已配置个人服务器 SSH 别名时，在项目根目录运行以下命令。SSH 模式在服务器上读取中转密钥，不需要复制到本机。
+
+```bash
+make test-live-local
+export TOKENX_SSH_HOST=zqy-ubuntu-server
+make doctor
+make paper
+```
+
+打开 [本机终端](http://127.0.0.1:8000/?page=live)，用启动终端中的 `trader` 凭据登录。选择「真实推理」中的模型，输入单轮消息，检查预算、最高价和输出上限，先估算再确认。卖方已通过 C++ 订单簿挂牌，成交后才可冻结和派发。额度充足时直接使用持仓。
+
+2026-12-21 单次验收中，`qoder/qwen3.8-flash` 返回 `TOKENX_OK`。成交 2 手共 20,000 虚拟 u，输入 66、缓存命中 0、输出 30 tokens，核销 186 IC，剩余 1,814 IC。实际上游费用未报告。详见 [接入与验收记录、一分钟演示、对账和回放](docs/live.md)。
 
 ---
 
@@ -27,7 +42,7 @@
 4. **多主体市场仿真与临期做市 (`src/tokenx/simulation/`, `src/tokenx/strategies/`)**
    - 基于 SHA-256 的独立字段确定性随机数；内置 `golden`、`smoke_market`、`task_mix`、`warm_cache`、`market100`、`classroom` 场景。
    - L/H/B/S 需求预测与供需策略、M 临期库存做市商（最后 1 小时停买、最后 10 分钟 IOC 减仓、缺参考价撤单暂停）及 6 类分层市场冲击 (`PRICE_CUT / OUTAGE / DEADLINE_RUSH / RATE_LIMIT / WHALE_SWEEP / MODEL_LAUNCH`)。
-5. **零 CDN 五页离线 Web 交易终端与 REST/WebSocket API (`src/tokenx/api/`, `web/dist/`)**
+5. **零 CDN Web 交易终端与 REST/WebSocket API (`src/tokenx/api/`, `web/dist/`)**
    - 完整实现 §10.2 REST API、同源 `HttpOnly; SameSite=Strict` Cookie + CSRF + Bearer 认证、三级 RBAC (`observer / trader / operator`)、`Idempotency-Key` 冲突检测 (`409`) 与 RFC 6455 WebSocket (`cut_seq` 快照固定 + `prev_seq` 连续性 + 256批/4MiB 背压重同步)。
    - 五页离线终端：**交易台**（Canvas K 线 + 成交量 + 参考价虚线 + 累计深度 + 十档盘口/FBA 指示价 + BigInt 下单预览 + 订单钻取）、**任务中心**（一键课堂模板 + 全链路因果时间线）、**策略监控**（保守估值盈亏 + 库存轨迹 + 决策日志）、**价格指数**（TPI 曲线 + 外部端点报价）、**场景控制**（课堂一键快进 + 冲击控制台 + 守恒审计 + 只读回放）。
 
@@ -44,7 +59,7 @@
 make bootstrap
 ```
 
-### 2. 运行全部自动化测试 (T01–T26 + 性质测试 + 实时 HTTP/WS E2E)
+### 2. 运行全部自动化测试 (T01–T26 + 性质测试 + HTTP/WS E2E + 本地假网关)
 
 ```bash
 make test
@@ -88,9 +103,10 @@ make bench
 - [docs/progress.md](docs/progress.md) — 里程碑完成情况、T01–T26 验收结果与实测性能报告
 - [docs/decisions.md](docs/decisions.md) — 离线环境架构决策与迁移说明
 - [docs/demo_script.md](docs/demo_script.md) — 五分钟课堂演示步骤与答辩三问速查
+- [docs/live.md](docs/live.md) — 真实推理、配置隔离、用量核销与单次验收
 - [docs/openapi.json](docs/openapi.json) — 导出的 OpenAPI 3.1 接口契约
 
 ## 已知限制与未启用扩展 (P1/P2)
 
-- **P1 实网扩展（默认关闭）**：在线 OpenRouter HTTP 轮询与授权自托管模型真实推理（`LocalProvider`）默认处于 `live_enabled=false` 门控关闭状态；规范化器、TPI 计算与超额对账已通过离线夹具与契约测试 (`T23`、`T24`)。PostgreSQL 只读投影与 Parquet 导出留待扩展。
+- **P1 实网扩展**。PAPER 已支持非流式 OpenAI 兼容推理。在线 OpenRouter 报价轮询仍未启用。PostgreSQL 只读投影与 Parquet 导出留待扩展。
 - **P2 远期扩展**：TPI 现金结算期货、保证金与强平、HJB 做市方程、跨月合约组合与分布式撮合网关未纳入现货账本。

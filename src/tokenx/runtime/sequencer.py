@@ -1,6 +1,7 @@
 """Single-writer RunRuntime: C++20 Engine + SQLite WAL + Virtual Clock + Strategies + Task Executor."""
 from __future__ import annotations
 
+import fcntl
 import json
 import threading
 import time
@@ -14,7 +15,7 @@ from tokenx.adapters.openrouter import (
     TpiCalculator,
     load_offline_openrouter_fixture,
 )
-from tokenx.adapters.provider import MockProvider
+from tokenx.adapters.provider import MockProvider, OpenAICompatibleProvider, ProviderDisabledError
 from tokenx.config import ResolvedConfig, canonical_json, sha256_hex
 from tokenx.data.projections import MarketProjection
 from tokenx.execution.meter import EndpointSpec, RateTracker, compute_worst_case_ic
@@ -32,6 +33,7 @@ from tokenx.runtime.clock import (
     build_market_calendar,
 )
 from tokenx.runtime.replay import recover_engine_from_journal
+from tokenx.runtime.live import LiveExecution
 from tokenx.simulation.rng import det_reaction_delay_ms
 from tokenx.simulation.shocks import ShockManager
 from tokenx.simulation.workload import build_scenario_plan, load_workload_items
@@ -52,12 +54,27 @@ class RunRuntime:
         fault_hook: Optional[Callable[[str], None]] = None,
         days_override: Optional[int] = None,
         skip_init: bool = False,
+        live_provider: Optional[OpenAICompatibleProvider] = None,
     ):
         self.run_id = run_id
         self.cfg = cfg
         self.mode = mode
         self.run_dir = Path(run_dir)
         self._lock = threading.RLock()
+        self.live = None
+        self._writer_file = None
+        if cfg.scenario == "paper_live" or live_provider is not None:
+            if (mode != "PAPER" or cfg.scenario != "paper_live" or not cfg.sources.get("live_enabled")
+                    or not live_provider or not live_provider.enabled or live_provider.mode != "PAPER"
+                    or cfg.market_mode != "CLOB_ONLY"):
+                raise ProviderDisabledError("LIVE_DISABLED")
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            self._writer_file = (self.run_dir / "writer.lock").open("a")
+            try:
+                fcntl.flock(self._writer_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                self._writer_file.close()
+                raise RuntimeError("PAPER run already has a writer") from None
 
         self.engine = _core.Engine()
         self.journal = EventJournal(self.run_dir, fault_hook=fault_hook)
@@ -85,7 +102,8 @@ class RunRuntime:
             default_tpm=cfg.rate["tpm"],
             default_inflight=cfg.rate["max_inflight"],
         )
-        self.provider = MockProvider()
+        self.mock_provider = MockProvider()
+        self.provider = live_provider or self.mock_provider
         self.router = SmartRouter(lot_ic=cfg.lot_ic, tick_size_u=cfg.tick_size_u)
         self.task_mgr = TaskExecutionManager(
             router=self.router,
@@ -111,7 +129,8 @@ class RunRuntime:
                     self.all_strategies[st.strategy_id] = st
 
         # Offline P1 OpenRouter/TPI projection seed
-        self._seed_offline_tpi()
+        if live_provider is None:
+            self._seed_offline_tpi()
 
         # Background playback thread
         self._thread: Optional[threading.Thread] = None
@@ -119,8 +138,42 @@ class RunRuntime:
         self._events_processed = 0
         self._start_wall = time.monotonic()
 
-        if not skip_init:
+        if live_provider:
+            self.live = LiveExecution(self, live_provider)
+            self.speed = 1
+            existing = self.journal.get_run(run_id)
+            if existing and existing["manifest"]["config_digest"] != cfg.digest:
+                self.journal.close()
+                self._writer_file.close()
+                raise ValueError("PAPER journal configuration mismatch")
+            if existing:
+                self._restore_paper()
+            else:
+                self._bootstrap_new_run()
+            self.start_background_loop()
+        elif not skip_init:
             self._bootstrap_new_run()
+
+    def _restore_paper(self):
+        self.engine, _ = recover_engine_from_journal(self.journal, self.run_id)
+        self._cmd_seq = self.engine.last_cmd_seq()
+        self._seed_instruments()
+        self.projection.apply_events(self.journal.load_events(self.run_id))
+        self.queue.now_ms = max(self.queue.now_ms, self.projection.last_ts_ms)
+        for cal in build_market_calendar(self.cfg):
+            if self.projection.instruments[cal["payload"]["instrument_id"]]["status"] != "EXPIRED":
+                self.queue.schedule(cal["ts_ms"], cal["priority"], cal["kind"], cal["payload"], timer_id=cal["timer_id"])
+        self.sync_paper_clock()
+        self.live.recover()
+        self.journal.update_run_status(self.run_id, "ACTIVE")
+
+    def sync_paper_clock(self):
+        """Under the writer lock, expire contracts before processing orders or receipts."""
+        if self.live:
+            now = max(self.queue.now_ms, time.time_ns() // 1_000_000)
+            while self.queue.peek() and self.queue.peek().ts_ms <= now:
+                self.step_one()
+            self.queue.now_ms = now
 
     def _seed_offline_tpi(self) -> None:
         try:
@@ -141,6 +194,14 @@ class RunRuntime:
                     self.projection.record_quote_snapshot(q.to_dict(asof_ms=obs_ms))
         except Exception:
             pass
+
+    def _seed_instruments(self):
+        self.projection.seed_instruments([
+            {"id": i.id, "model": i.model, "start_ms": self.cfg.start_ms, "expiry_ms": self.cfg.expiry_ms,
+             "ref_ticks": i.ref_ticks, "status": "ACTIVE", "quality_code_bps": i.quality_code_bps,
+             "phase": "FBA" if self.cfg.market_mode == "FBA_ONLY" else "CLOB"}
+            for i in self.cfg.instruments
+        ])
 
     def _bootstrap_new_run(self) -> None:
         manifest = {
@@ -173,19 +234,8 @@ class RunRuntime:
             }
             for i in self.cfg.instruments
         ]
-        self.projection.seed_instruments([
-            {
-                "id": i.id,
-                "model": i.model,
-                "start_ms": self.cfg.start_ms,
-                "expiry_ms": self.cfg.expiry_ms,
-                "ref_ticks": i.ref_ticks,
-                "status": "ACTIVE",
-                "phase": "FBA" if self.cfg.market_mode == "FBA_ONLY" else "CLOB",
-                "quality_code_bps": i.quality_code_bps,
-            }
-            for i in self.cfg.instruments
-        ])
+        self._seed_instruments()
+        self.sync_paper_clock()
 
         r_init = self.apply_command(
             kind="InitRun",
@@ -199,7 +249,7 @@ class RunRuntime:
             },
             actor_id="system",
             actor_role="internal",
-            ts_ms=self.cfg.start_ms,
+            ts_ms=self.queue.now_ms,
             idem_key="init:run",
         )
         if not r_init["accepted"]:
@@ -212,7 +262,7 @@ class RunRuntime:
                 payload=endow,
                 actor_id="system",
                 actor_role="internal",
-                ts_ms=self.cfg.start_ms,
+                ts_ms=self.queue.now_ms,
                 idem_key=f"init:quota:{idx}:{endow['account_id']}:{endow.get('instrument_id', '')}",
             )
             if not r_eq["accepted"]:
@@ -237,6 +287,8 @@ class RunRuntime:
         for ts_ms, prio, kind, payload, tid in self.plan["scheduled_items"]:
             self.queue.schedule(ts_ms, prio, kind, payload, timer_id=tid)
 
+        if self.live:
+            self.live.list_offers()
         # Save initial genesis snapshot
         self.take_snapshot()
 
@@ -369,6 +421,13 @@ class RunRuntime:
                     st = "RECONCILE" if (payload.get("unknown_outcome") or not payload.get("not_executed", True)) else "RELEASED"
                     auto_outbox.append({"op": "update_state", "reservation_id": payload["reservation_id"], "state": st})
 
+            # OVER_USAGE is a business rejection that still transitions the core reservation.
+            if res["code"] == "OVER_USAGE_RECONCILE":
+                auto_outbox.append({"op": "update_state", "reservation_id": payload["reservation_id"], "state": "RECONCILE"})
+            if kind in ("ExpireInstrument", "StopTask"):
+                auto_outbox.extend({"op": "update_state", "reservation_id": e["payload"]["reservation_id"],
+                                    "state": "RELEASED"} for e in parsed_events if e["kind"] == "CallReleased")
+
             # 4. Atomic SQLite WAL transaction commit (with rollback & engine recovery on failure per §4.3 & T16!)
             try:
                 self.journal.commit_command(
@@ -452,6 +511,9 @@ class RunRuntime:
     ) -> Tuple[int, Dict[str, Any]]:
         """Submit user order/cancel/replace/task/shock; returns (http_status, body)."""
         with self._lock:
+            self.sync_paper_clock()
+            if self.live and kind not in ("PlaceOrder", "CancelOrder", "ReplaceOrder"):
+                return 403, {"code": "LIVE_ACTION_DISABLED"}
             # 1. Check already committed idempotency
             existing = self.journal.lookup_idempotency(self.run_id, actor_id, idem_key)
             if existing is not None:
@@ -816,7 +878,7 @@ class RunRuntime:
         it.state = "DISPATCHED"
 
         # 3. Ask MockProvider to schedule deterministic virtual-clock receipt
-        receipt = self.provider.build_receipt(
+        receipt = self.mock_provider.build_receipt(
             {
                 "item": {
                     "input_tokens": it.input_tokens,
@@ -1663,15 +1725,25 @@ class RunRuntime:
             self._wake_event.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
+        if self.live:
+            self.live.shutdown()
         self.journal.update_run_status(self.run_id, "STOPPED")
         return self.get_state()
 
     def close(self) -> None:
         self.stop()
         self.journal.close()
+        if self._writer_file:
+            self._writer_file.close()
 
     def _loop(self) -> None:
         while not self.stopped:
+            if self.live:
+                with self._lock:
+                    self.sync_paper_clock()
+                self._wake_event.wait(timeout=0.25)
+                self._wake_event.clear()
+                continue
             if self.paused:
                 self._wake_event.wait(timeout=0.1)
                 self._wake_event.clear()
@@ -1725,7 +1797,7 @@ class RunRuntime:
                 "pending_external": len(self._pending_commands),
                 "events_per_sec": round(self._events_processed / elapsed, 1),
                 "default_demo_account": self.plan.get("default_demo_account"),
-                "live_enabled": bool(self.cfg.sources.get("live_enabled", False)),
+                "live_enabled": self.live is not None and not self.stopped,
                 "quote_source": self.cfg.sources.get("quote", "fixture"),
                 "inference_source": self.cfg.sources.get("inference", "mock"),
             }

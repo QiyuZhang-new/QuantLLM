@@ -1,0 +1,8 @@
+scenario: paper_live
+market_mode: CLOB_ONLY
+timezone: Asia/Shanghai
+lot_ic: 1000
+tick_size_u: 100
+# The backend builds the monthly contract catalog from authenticated discovery.
+sources:
+  live_enabled: false

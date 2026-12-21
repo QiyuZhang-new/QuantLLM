@@ -343,6 +343,17 @@ class TokenXRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(404, "RUN_NOT_FOUND", f"Target '{entity_id}' not found.")
             return
 
+        if sub == "live":
+            if is_replay or not target.live or not self.server.auth.can_view_account(sess, "BUYER"):
+                self._send_error_json(403, "FORBIDDEN", "PAPER buyer access required.")
+            elif len(parts) == 2:
+                self._send_json(200, target.live.market())
+            elif len(parts) == 4 and parts[2] == "calls":
+                self._send_json(200, target.live.status(parts[3], sess.actor_id))
+            else:
+                self._send_error_json(404, "NOT_FOUND", "Unknown delivery.")
+            return
+
         if sub == "state":
             if is_replay:
                 self._send_json(200, {
@@ -679,6 +690,32 @@ class TokenXRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(409, "READ_ONLY", "Run is stopped and read-only.")
             return
 
+        if sub == "live":
+            if not rt.live or not self.server.auth.can_view_account(sess, "BUYER"):
+                self._send_error_json(403, "FORBIDDEN", "PAPER buyer access required.")
+                return
+            idem = self._require_write_checks(sess)
+            if idem is None:
+                return
+            body = self._read_json_body()
+            if parts[2:] == ["estimate"]:
+                self._send_json(200, rt.live.estimate(body))
+            elif parts[2:] == ["calls"]:
+                result = rt.live.submit(body, sess.actor_id, idem)
+                self._send_json(202 if result["state"] == "DISPATCHED" else 200, result)
+            elif len(parts) == 5 and parts[2] == "calls" and parts[4] == "reconcile":
+                if sess.role != "operator":
+                    self._send_error_json(403, "FORBIDDEN", "Only operators may reconcile.")
+                    return
+                self._send_json(200, rt.live.reconcile(parts[3], body, sess.actor_id, idem))
+            else:
+                self._send_error_json(404, "NOT_FOUND", "Unknown delivery action.")
+            return
+
+        if rt.live and sub in ("control", "tasks", "strategies"):
+            self._send_error_json(403, "LIVE_ACTION_DISABLED", "PAPER uses wall time and confirmed deliveries only.")
+            return
+
         # Clock control (operator only)
         if sub == "control":
             if sess.role != "operator":
@@ -873,13 +910,19 @@ class TokenXServer:
         initial_scenario: Optional[str] = "classroom",
         seed: int = 42,
         days_override: Optional[int] = None,
+        live_provider=None,
+        paper_run_id=None,
     ):
         self.host = host
         self.port = port
         self.run_manager = RunManager(storage_root=storage_root)
         default_acct = "DEMO" if initial_scenario == "classroom" else ("C" if initial_scenario in ("golden", "smoke_market") else "H00")
-        self.auth = AuthManager(default_trader_account=default_acct)
-        if initial_scenario:
+        self.auth = AuthManager(default_trader_account="BUYER" if live_provider else default_acct)
+        if live_provider:
+            if host != "127.0.0.1" or initial_scenario != "paper_live":
+                raise ValueError("PAPER requires local loopback and paper_live")
+            self.run_manager.open_paper(live_provider, paper_run_id)
+        elif initial_scenario:
             self.run_manager.create_run(scenario=initial_scenario, seed=seed, days_override=days_override)
         self.httpd = TokenXHTTPServer((host, port), TokenXRequestHandler, self.run_manager, self.auth)
         self.actual_port = self.httpd.server_address[1]

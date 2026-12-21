@@ -106,6 +106,18 @@ def build_scenario_plan(cfg: ResolvedConfig, days_override: Optional[int] = None
         "default_demo_account": None,
     }
 
+    if scen == "paper_live":
+        plan["default_demo_account"] = "BUYER"
+        plan["endowments"] = [
+            {"account_id": "BUYER", "role": "trader", "cash_u": 100_000_000,
+             "instrument_id": cfg.instruments[0].id, "qty_ic": 0}
+        ] + [
+            {"account_id": "SELLER", "role": "trader", "cash_u": 0,
+             "instrument_id": inst.id, "qty_ic": 100 * cfg.lot_ic}
+            for inst in cfg.instruments
+        ]
+        return plan
+
     if scen == "smoke_market":
         # Exact §8.6 smoke_market fixture
         # A: 3 lots FAST, B: 4 lots FAST, C: 100,000 u, D: 100,000 u

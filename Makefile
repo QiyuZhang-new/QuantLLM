@@ -30,7 +30,7 @@ CORE_SRCS := \
 CORE_EXT := src/tokenx/_core$(EXT_SUFFIX)
 TEST_CORE_EXT := src/tokenx/_core_tests$(EXT_SUFFIX)
 
-.PHONY: all bootstrap build test-core test demo e2e bench export-openapi clean
+.PHONY: all bootstrap build test-core test demo e2e bench export-openapi clean doctor paper test-live-local live-smoke
 
 all: build
 
@@ -58,6 +58,12 @@ export-openapi: build
 
 demo: build
 	PYTHONPATH=src $(PYTHON) -m tokenx.cli serve --scenario classroom --seed 42 --host 127.0.0.1 --port 8000
+
+doctor paper live-smoke: build
+	@PYTHONPATH=src $(PYTHON) -m tokenx.cli $@
+
+test-live-local: build
+	PYTHONPATH=src $(PYTHON) -m unittest discover -s tests -p "test_live*.py" -v
 
 e2e: build
 	PYTHONPATH=src $(PYTHON) -m unittest tests/test_api_ws_e2e.py -v

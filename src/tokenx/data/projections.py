@@ -306,7 +306,9 @@ class MarketProjection:
             t["last_ts_ms"] = ts_ms
 
         elif kind == "CallReserved":
-            rec = dict(p)
+            # The core serializes zero-valued snapshot fields before any receipt.
+            # Do not expose them next to the actual usage after settlement.
+            rec = {k: v for k, v in p.items() if not k.startswith("settled_")}
             rec["reserved_seq"] = seq
             rec["reserved_ts_ms"] = ts_ms
             self.reservations[rec["reservation_id"]] = rec
@@ -340,8 +342,11 @@ class MarketProjection:
             rec["ts_ms"] = ts_ms
             self.reconciliations.append(rec)
             rid = p.get("reservation_id")
-            if rid and rid in self.reservations:
+            if rid and rid in self.reservations and p.get("reason") != "RECEIPT_CONFLICT":
                 self.reservations[rid]["state"] = "PENDING_RECONCILIATION"
+                self.reservations[rid]["reason"] = p.get("reason")
+                self.reservations[rid]["reconcile_seq"] = seq
+                self.reservations[rid]["reconcile_ts_ms"] = ts_ms
 
         elif kind == "DecisionRecorded":
             rec = dict(p)

@@ -7,7 +7,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from tokenx.config import ROOT_DIR, load_config
+from tokenx.config import ROOT_DIR, load_config, paper_config
+from tokenx.schemas.models import validate_run_id
 from tokenx.data.projections import ReplayViewSession
 from tokenx.runtime.sequencer import RunRuntime
 from tokenx.storage.journal import EventJournal
@@ -28,6 +29,27 @@ class RunManager:
         self.replays: Dict[str, ReplayViewSession] = {}
         self._replay_counter = 0
         self._run_counter = 0
+
+    def open_paper(self, provider, run_id=None):
+        """Only the explicit local launcher can inject a live provider."""
+        with self._lock:
+            if self.active_run:
+                raise RunBusyError("Run already active")
+            cfg = paper_config(provider.discover())
+            run_id = validate_run_id(run_id or "paper-" + cfg.start[:7].replace("-", ""))
+            directory = self.storage_root / run_id
+            manifest_path = directory / "manifest.json"
+            if manifest_path.exists():
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if (manifest["mode"], manifest["scenario"], manifest["run_id"]) != ("PAPER", "paper_live", run_id):
+                    raise ValueError("Not a PAPER run")
+                cfg = load_config(override_dict=manifest["config"])
+                if manifest["config_digest"] != cfg.digest:
+                    raise ValueError("Configuration digest mismatch")
+                if not (directory / "journal.sqlite").is_file():
+                    raise ValueError("PAPER journal missing")
+            self.active_run = RunRuntime(run_id, cfg, directory, mode="PAPER", live_provider=provider)
+            return self.active_run
 
     def create_run(
         self,
