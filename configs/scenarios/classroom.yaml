@@ -1,0 +1,8 @@
+schema_version: 1
+scenario: classroom
+seed: 42
+market_mode: HYBRID
+pause_at: "2026-12-01T08:54:00+08:00"
+instruments:
+  - {id: FAST-202612, model: fast-v1, ref_ticks: 100, quality_code_bps: 8000}
+  - {id: PRO-202612, model: pro-v1, ref_ticks: 400, quality_code_bps: 9400}

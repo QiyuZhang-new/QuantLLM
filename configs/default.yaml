@@ -1,0 +1,35 @@
+schema_version: 1
+scenario: market100
+seed: 42
+timezone: Asia/Shanghai
+start: "2026-12-01T00:00:00+08:00"
+expiry: "2027-01-01T00:00:00+08:00"
+market_mode: HYBRID
+auction:
+  daily_open: "08:55:00"
+  daily_close: "09:00:00"
+  fba_only_interval_ms: 300000
+lot_ic: 1000
+tick_size_u: 100
+fee_bps: 0
+risk:
+  max_qty_lots: 100
+  max_open_orders_per_account: 64
+  max_price_ticks: 100000
+  max_pending_commands: 8192
+  max_commands_per_second: 50
+  max_reservations_per_account: 16
+rate:
+  rpm: 60
+  tpm: 120000
+  max_inflight: 4
+instruments:
+  - {id: FAST-202612, model: fast-v1, ref_ticks: 100, quality_code_bps: 8000}
+  - {id: PRO-202612, model: pro-v1, ref_ticks: 400, quality_code_bps: 9400}
+sources:
+  quote: fixture
+  inference: mock
+  live_enabled: false
+storage:
+  journal: var/runs
+  snapshot_every_commands: 10000

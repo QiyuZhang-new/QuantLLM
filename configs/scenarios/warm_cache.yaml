@@ -1,0 +1,7 @@
+schema_version: 1
+scenario: warm_cache
+seed: 42
+market_mode: CLOB_ONLY
+instruments:
+  - {id: FAST-202612, model: fast-v1, ref_ticks: 100, quality_code_bps: 8000}
+  - {id: PRO-202612, model: pro-v1, ref_ticks: 400, quality_code_bps: 9400}

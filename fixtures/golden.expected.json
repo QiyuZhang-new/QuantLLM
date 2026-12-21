@@ -1,0 +1,14 @@
+{
+  "trade_count": 2,
+  "turnover_u": 48900,
+  "trades": [{"px_ticks": 96, "qty_lots": 2}, {"px_ticks": 99, "qty_lots": 3}],
+  "accounts": {
+    "A": {"cash_free_u": 19200, "free_ic": 0},
+    "B": {"cash_free_u": 29700, "free_ic": 0},
+    "C": {"cash_free_u": 31100, "free_ic": 5000}
+  },
+  "c1": {"status": "CANCELLED", "filled_lots": 5, "cancelled_lots": 1, "leaves_lots": 0},
+  "open_orders": 0,
+  "total_frozen_u": 0,
+  "total_frozen_ic": 0
+}

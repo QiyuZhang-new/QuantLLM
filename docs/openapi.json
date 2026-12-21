@@ -1,0 +1,557 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TokenX Exchange & Quantitative Execution API",
+    "version": "1.0.0",
+    "description": "Time-bounded LLM inference credit exchange, double-entry clearing ledger, task execution agent, and deterministic replay API."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Liveness check",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "summary": "Readiness and journal/projection watermarks",
+        "responses": {
+          "200": {
+            "description": "Ready"
+          }
+        }
+      }
+    },
+    "/session": {
+      "post": {
+        "summary": "Exchange local credential for HttpOnly session & CSRF token",
+        "responses": {
+          "200": {
+            "description": "Session created"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Logout session",
+        "responses": {
+          "200": {
+            "description": "Logged out"
+          }
+        }
+      }
+    },
+    "/runs": {
+      "get": {
+        "summary": "List runs and replay ranges",
+        "responses": {
+          "200": {
+            "description": "Runs list"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create and initialize a new SIM or PAPER run",
+        "responses": {
+          "201": {
+            "description": "Run created"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/state": {
+      "get": {
+        "summary": "Current virtual clock, phase, pause state, seq",
+        "responses": {
+          "200": {
+            "description": "Run state"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/control": {
+      "post": {
+        "summary": "START/PAUSE/RESUME/STEP/SET_SPEED/SEEK_FORWARD/STOP",
+        "responses": {
+          "200": {
+            "description": "Updated state"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/shocks": {
+      "post": {
+        "summary": "Inject scenario shock (SIM only)",
+        "responses": {
+          "201": {
+            "description": "Shock scheduled"
+          }
+        }
+      }
+    },
+    "/replays": {
+      "post": {
+        "summary": "Create read-only replay session from source_run_id",
+        "responses": {
+          "201": {
+            "description": "Replay created"
+          }
+        }
+      }
+    },
+    "/replays/{replay_id}/seek": {
+      "post": {
+        "summary": "Seek replay view to target_seq (command boundary)",
+        "responses": {
+          "200": {
+            "description": "Replay sought"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/snapshot": {
+      "get": {
+        "summary": "Consistent scoped snapshot pinned to cut_seq",
+        "responses": {
+          "200": {
+            "description": "Snapshot"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/instruments": {
+      "get": {
+        "summary": "List contract specifications & phases",
+        "responses": {
+          "200": {
+            "description": "Instruments"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/book": {
+      "get": {
+        "summary": "Aggregated L-depth order book & FBA indicative",
+        "responses": {
+          "200": {
+            "description": "Book"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/trades": {
+      "get": {
+        "summary": "Deduplicated trades feed",
+        "responses": {
+          "200": {
+            "description": "Trades"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/bars": {
+      "get": {
+        "summary": "OHLCV + VWAP bars (1m/5m/1h/1d Asia/Shanghai)",
+        "responses": {
+          "200": {
+            "description": "Bars"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/quotes": {
+      "get": {
+        "summary": "External provider quotes & freshness",
+        "responses": {
+          "200": {
+            "description": "Quotes"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/indices": {
+      "get": {
+        "summary": "TPI fixed-workload cost indices",
+        "responses": {
+          "200": {
+            "description": "Indices"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/orders": {
+      "get": {
+        "summary": "Query authorized orders",
+        "responses": {
+          "200": {
+            "description": "Orders"
+          }
+        }
+      },
+      "post": {
+        "summary": "Place LIMIT or protected MARKET order",
+        "responses": {
+          "201": {
+            "description": "Order applied"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/orders/{order_id}": {
+      "get": {
+        "summary": "Order details, fills & ledger entries",
+        "responses": {
+          "200": {
+            "description": "Order detail"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/orders/{order_id}/cancel": {
+      "post": {
+        "summary": "Cancel active order",
+        "responses": {
+          "200": {
+            "description": "Cancelled"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/orders/{order_id}/replace": {
+      "post": {
+        "summary": "Atomic cancel-and-replace order",
+        "responses": {
+          "200": {
+            "description": "Replaced"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/commands/{command_id}": {
+      "get": {
+        "summary": "Command & idempotency status",
+        "responses": {
+          "200": {
+            "description": "Command record"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/accounts/{account_id}/balances": {
+      "get": {
+        "summary": "Cash & IC bucket balances",
+        "responses": {
+          "200": {
+            "description": "Balances"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/accounts/{account_id}/ledger": {
+      "get": {
+        "summary": "Auditable double-entry journal postings",
+        "responses": {
+          "200": {
+            "description": "Ledger"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/tasks": {
+      "get": {
+        "summary": "List tasks",
+        "responses": {
+          "200": {
+            "description": "Tasks"
+          }
+        }
+      },
+      "post": {
+        "summary": "Submit parent task order",
+        "responses": {
+          "201": {
+            "description": "Task created"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/tasks/{task_id}": {
+      "get": {
+        "summary": "Task progress, budget, receipts",
+        "responses": {
+          "200": {
+            "description": "Task detail"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/tasks/{task_id}/cancel": {
+      "post": {
+        "summary": "Cancel and drain task",
+        "responses": {
+          "200": {
+            "description": "Task draining/cancelled"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/tasks/{task_id}/timeline": {
+      "get": {
+        "summary": "Full causal timeline: decisions -> child orders -> trades -> ledger -> reservations -> receipts",
+        "responses": {
+          "200": {
+            "description": "Timeline"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/strategies": {
+      "get": {
+        "summary": "List strategies & inventory metrics",
+        "responses": {
+          "200": {
+            "description": "Strategies"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/strategies/{strategy_id}/control": {
+      "post": {
+        "summary": "Enable/disable or tune strategy parameters",
+        "responses": {
+          "200": {
+            "description": "Updated"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/decisions": {
+      "get": {
+        "summary": "Audit log of strategy decisions & features",
+        "responses": {
+          "200": {
+            "description": "Decisions"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/metrics": {
+      "get": {
+        "summary": "Market, throughput, utilization & MM PnL metrics",
+        "responses": {
+          "200": {
+            "description": "Metrics"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/audit/check": {
+      "get": {
+        "summary": "Operator-only conservation invariants & state digest",
+        "responses": {
+          "200": {
+            "description": "Audit check"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "PlaceOrderRequest": {
+        "type": "object",
+        "required": [
+          "client_order_id",
+          "instrument_id",
+          "side",
+          "type",
+          "tif",
+          "price_ticks",
+          "qty_lots"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "client_order_id": {
+            "type": "string"
+          },
+          "instrument_id": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "LIMIT",
+              "MARKET"
+            ]
+          },
+          "tif": {
+            "type": "string",
+            "enum": [
+              "GTC",
+              "IOC",
+              "FOK",
+              "BATCH"
+            ]
+          },
+          "post_only": {
+            "type": "boolean",
+            "default": false
+          },
+          "price_ticks": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "qty_lots": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "CreateTaskRequest": {
+        "type": "object",
+        "required": [
+          "client_task_id",
+          "kind",
+          "workload_id",
+          "target_count",
+          "budget_u",
+          "deadline_ms"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "client_task_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "CODE_EVAL",
+              "DOC",
+              "BATCH"
+            ]
+          },
+          "workload_id": {
+            "type": "string"
+          },
+          "target_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "budget_u": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "deadline_ms": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "allowed_instruments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowed_external_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "quality_min_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "allow_external": {
+            "type": "boolean"
+          },
+          "allow_switch": {
+            "type": "boolean"
+          },
+          "max_parallel": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "policy": {
+            "type": "string",
+            "enum": [
+              "DEADLINE",
+              "TWAP",
+              "OPPORTUNISTIC",
+              "QUALITY_AWARE",
+              "VWAP"
+            ]
+          },
+          "max_child_lots": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "slippage_bps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_price_ticks": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "auto_sell_surplus": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": [
+          "command_id",
+          "code",
+          "retryable",
+          "message",
+          "details",
+          "last_seq"
+        ],
+        "properties": {
+          "command_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object"
+          },
+          "last_seq": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  }
+}

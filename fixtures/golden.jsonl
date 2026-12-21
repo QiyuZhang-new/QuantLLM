@@ -1,0 +1,7 @@
+{"op":"fund","account_id":"A","cash_u":0,"instrument_id":"FAST-202612","qty_ic":2000}
+{"op":"fund","account_id":"B","cash_u":0,"instrument_id":"FAST-202612","qty_ic":3000}
+{"op":"fund","account_id":"C","cash_u":80000,"instrument_id":"FAST-202612","qty_ic":0}
+{"op":"place","at_ms":1796086801000,"account_id":"A","client_order_id":"a1","instrument_id":"FAST-202612","side":"SELL","type":"LIMIT","tif":"GTC","price_ticks":96,"qty_lots":2}
+{"op":"place","at_ms":1796086801001,"account_id":"B","client_order_id":"b1","instrument_id":"FAST-202612","side":"SELL","type":"LIMIT","tif":"GTC","price_ticks":99,"qty_lots":3}
+{"op":"place","at_ms":1796086801002,"account_id":"C","client_order_id":"c1","instrument_id":"FAST-202612","side":"BUY","type":"LIMIT","tif":"GTC","price_ticks":100,"qty_lots":6}
+{"op":"cancel","at_ms":1796086801003,"account_id":"C","client_order_id":"c1"}

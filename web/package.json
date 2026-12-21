@@ -1,0 +1,7 @@
+{
+  "name": "tokenx-web-terminal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-CDN offline 5-page trading terminal for TokenX (served directly from web/dist/)",
+  "type": "module"
+}

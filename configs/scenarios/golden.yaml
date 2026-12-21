@@ -1,0 +1,6 @@
+schema_version: 1
+scenario: golden
+seed: 42
+market_mode: CLOB_ONLY
+instruments:
+  - {id: FAST-202612, model: fast-v1, ref_ticks: 100, quality_code_bps: 8000}

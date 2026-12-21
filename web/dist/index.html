@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TokenX · 限期大模型推理额度交易所与量化交易系统</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Top Fixed Status Bar (§12.1) -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-logo">TX</span>
+        <div>
+          <div class="brand-name">TokenX Terminal</div>
+          <div class="brand-sub" id="env-badge">SIM 虚拟资金 · 离线沙盒 (fixture / mock)</div>
+        </div>
+      </div>
+      <nav class="nav-tabs" id="nav-tabs">
+        <button class="nav-btn active" data-page="terminal">交易台</button>
+        <button class="nav-btn" data-page="tasks">任务中心</button>
+        <button class="nav-btn" data-page="strategies">策略监控</button>
+        <button class="nav-btn" data-page="indices">价格指数</button>
+        <button class="nav-btn" data-page="control">场景控制</button>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <div class="pill" title="当前仿真北京时间 (Asia/Shanghai)">
+        <span class="pill-label">北京时间</span>
+        <span class="pill-val mono" id="clock-bj">--</span>
+      </div>
+      <div class="pill" title="距离合约到期剩余时间">
+        <span class="pill-label">距到期</span>
+        <span class="pill-val mono" id="clock-rem">--</span>
+      </div>
+      <div class="pill">
+        <span class="pill-label">阶段</span>
+        <span class="badge" id="phase-badge">--</span>
+      </div>
+      <div class="pill">
+        <span class="pill-label">SEQ</span>
+        <span class="pill-val mono" id="seq-badge">0</span>
+      </div>
+      <div class="pill ws-pill">
+        <span class="dot" id="ws-dot"></span>
+        <span id="ws-status">未连接</span>
+      </div>
+      <div class="clock-quick" id="clock-quick">
+        <button class="btn btn-sm" id="btn-play-pause" title="开始或暂停时钟">▶ 继续</button>
+        <button class="btn btn-sm" id="btn-step" title="单步执行一个有序事件">⏭ 单步</button>
+        <select id="speed-select" class="select-sm" title="播放倍速">
+          <option value="1">1x</option>
+          <option value="60" selected>60x</option>
+          <option value="600">600x</option>
+          <option value="3600">3600x</option>
+          <option value="max">MAX</option>
+        </select>
+      </div>
+      <div class="acct-bar">
+        <select id="account-select" class="select-sm" title="当前操作账户"></select>
+        <button class="btn btn-sm btn-outline" id="btn-auth">登录 / 切换角色</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="replay-banner hidden" id="replay-banner">
+    <span>🔒 <strong>只读回放模式 (REPLAY)</strong> · 来源运行: <code id="replay-source"></code> · 当前位置: seq <code id="replay-seq">0</code> / <code id="replay-max">0</code>（不触发撮合、下单或推理）</span>
+    <button class="btn btn-sm btn-danger" id="btn-exit-replay">退出回放返回实时运行</button>
+  </div>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- PAGE 1: TRADING TERMINAL -->
+    <section class="page active" id="page-terminal">
+      <div class="terminal-grid">
+        <!-- Left Column: Instrument List -->
+        <aside class="panel col-instruments">
+          <div class="panel-hdr">
+            <span>合约列表</span>
+            <span class="muted mono" id="run-id-tag">--</span>
+          </div>
+          <div id="instrument-list" class="inst-list"></div>
+          <div class="panel-hdr" style="margin-top:12px;"><span>账户概览</span></div>
+          <div id="account-summary" class="acct-summary"></div>
+        </aside>
+
+        <!-- Center Column: K-line + Depth + Bottom Account Tabs -->
+        <div class="col-center">
+          <div class="panel chart-panel">
+            <div class="panel-hdr">
+              <div class="chart-title-grp">
+                <strong id="chart-inst-title">FAST-202612</strong>
+                <span class="mono muted" id="chart-ohcl-readout">暂无成交</span>
+              </div>
+              <div class="interval-grp" id="interval-grp">
+                <button class="tab-sm active" data-iv="1m">1m</button>
+                <button class="tab-sm" data-iv="5m">5m</button>
+                <button class="tab-sm" data-iv="1h">1h</button>
+                <button class="tab-sm" data-iv="1d">1d</button>
+              </div>
+            </div>
+            <div class="chart-split">
+              <div class="chart-box kline-box">
+                <canvas id="kline-canvas"></canvas>
+              </div>
+              <div class="chart-box depth-box">
+                <div class="sub-hdr">累计深度图 (Depth)</div>
+                <canvas id="depth-canvas"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel bottom-tabs-panel">
+            <div class="panel-hdr">
+              <div class="subtabs" id="acct-subtabs">
+                <button class="tab-sm active" data-subtab="open-orders">当前委托</button>
+                <button class="tab-sm" data-subtab="all-orders">历史委托</button>
+                <button class="tab-sm" data-subtab="positions">持仓分桶</button>
+                <button class="tab-sm" data-subtab="ledger">账本分录</button>
+              </div>
+              <button class="btn btn-xs btn-outline" id="btn-refresh-acct">刷新</button>
+            </div>
+            <div class="table-wrap" id="acct-tab-body"></div>
+          </div>
+        </div>
+
+        <!-- Right Column: Order Book + Trades/FBA + Order Entry -->
+        <aside class="col-right">
+          <div class="panel book-panel">
+            <div class="panel-hdr">
+              <span>十档盘口 (Order Book)</span>
+              <span class="mono muted" id="spread-readout">价差: --</span>
+            </div>
+            <div id="order-book-view" class="order-book"></div>
+          </div>
+
+          <div class="panel trades-panel">
+            <div class="panel-hdr">
+              <span id="trades-panel-title">逐笔成交 (Trades)</span>
+              <span class="muted mono" id="trades-count">0 笔</span>
+            </div>
+            <div id="trades-or-fba-view" class="trades-list"></div>
+          </div>
+
+          <div class="panel order-form-panel">
+            <div class="panel-hdr">
+              <span>手动下单</span>
+              <span class="badge" id="form-phase-hint">CLOB</span>
+            </div>
+            <form id="order-form" class="order-form">
+              <div class="side-toggle">
+                <button type="button" class="side-btn buy active" data-side="BUY">买入 BUY (+IC)</button>
+                <button type="button" class="side-btn sell" data-side="SELL">卖出 SELL (-IC)</button>
+              </div>
+              <div class="form-row-2">
+                <label>订单类型
+                  <select id="ord-type">
+                    <option value="LIMIT">LIMIT 限价</option>
+                    <option value="MARKET">MARKET 市价保护</option>
+                  </select>
+                </label>
+                <label>有效期 TIF
+                  <select id="ord-tif">
+                    <option value="GTC">GTC</option>
+                    <option value="IOC">IOC</option>
+                    <option value="FOK">FOK</option>
+                    <option value="BATCH">BATCH</option>
+                  </select>
+                </label>
+              </div>
+              <div class="form-row-2">
+                <label><span id="ord-px-label">限价 (ticks)</span>
+                  <input id="ord-px" type="text" inputmode="numeric" value="95" placeholder="整数跳" required />
+                </label>
+                <label>数量 (手, 1手=1000 IC)
+                  <input id="ord-qty" type="text" inputmode="numeric" value="2" placeholder="整数手" required />
+                </label>
+              </div>
+              <label class="checkbox-row">
+                <input type="checkbox" id="ord-post-only" />
+                <span>Post-Only (仅被动挂单，立即成交则整单拒绝)</span>
+              </label>
+              <div class="order-preview mono" id="ord-preview">预览: --</div>
+              <div class="form-feedback hidden" id="ord-feedback"></div>
+              <button type="submit" class="btn btn-primary btn-full" id="btn-submit-order">提交买入委托</button>
+            </form>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- PAGE 2: TASK CENTER -->
+    <section class="page" id="page-tasks">
+      <div class="tasks-grid">
+        <div class="panel">
+          <div class="panel-hdr">
+            <span>提交托管采购母单 (Task Order)</span>
+            <button class="btn btn-xs btn-accent" id="btn-fill-classroom-task">填入课堂模板 (6元/100条/10:00)</button>
+          </div>
+          <form id="task-form" class="task-form">
+            <div class="form-row-2">
+              <label>客户任务号 client_task_id
+                <input id="tk-cid" type="text" value="class-code-01" required />
+              </label>
+              <label>任务类别 kind
+                <select id="tk-kind">
+                  <option value="CODE_EVAL">CODE_EVAL 代码评测</option>
+                  <option value="DOC">DOC 文档总结</option>
+                  <option value="BATCH">BATCH 离线批处理</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-row-3">
+              <label>工作负载 workload_id
+                <input id="tk-wl" type="text" value="classroom-code-100" required />
+              </label>
+              <label>目标条数 target_count
+                <input id="tk-count" type="number" min="1" max="10000" value="100" required />
+              </label>
+              <label>执行算法 policy
+                <select id="tk-policy">
+                  <option value="DEADLINE">DEADLINE (P0默认)</option>
+                  <option value="TWAP">TWAP</option>
+                  <option value="OPPORTUNISTIC">OPPORTUNISTIC</option>
+                  <option value="QUALITY_AWARE">QUALITY_AWARE</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-row-3">
+              <label>硬预算 budget_u (微元, 6元=6000000)
+                <input id="tk-budget" type="text" value="6000000" required />
+              </label>
+              <label>最低质量 quality_min_bps
+                <input id="tk-quality" type="number" min="0" max="10000" value="7800" required />
+              </label>
+              <label>截止时间 (距当前分钟数)
+                <input id="tk-dl-mins" type="number" min="1" max="43200" value="59" required />
+              </label>
+            </div>
+            <div class="form-row-3">
+              <label>允许合约 (逗号分隔)
+                <input id="tk-insts" type="text" value="FAST-202612,PRO-202612" />
+              </label>
+              <label>允许外部模型 (逗号分隔)
+                <input id="tk-exts" type="text" value="mock-fast,mock-pro" />
+              </label>
+              <label>单笔最大子单手数 / 并发
+                <div class="inline-pair">
+                  <input id="tk-maxlots" type="number" min="1" max="100" value="5" />
+                  <input id="tk-parallel" type="number" min="1" max="16" value="2" />
+                </div>
+              </label>
+            </div>
+            <div class="checkbox-inline">
+              <label><input type="checkbox" id="tk-allow-ext" checked /> 允许外部按量兜底 (allow_external)</label>
+              <label><input type="checkbox" id="tk-allow-switch" checked /> 允许切换模型/节点 (allow_switch)</label>
+            </div>
+            <div class="form-feedback hidden" id="tk-feedback"></div>
+            <button type="submit" class="btn btn-primary" id="btn-submit-task">创建并启动任务采购</button>
+          </form>
+
+          <div class="panel-hdr" style="margin-top:16px;">
+            <span>任务列表</span>
+            <button class="btn btn-xs btn-outline" id="btn-refresh-tasks">刷新</button>
+          </div>
+          <div id="task-list" class="table-wrap"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hdr">
+            <span>全链路任务追溯 (Task → Decision → Child Order → Trade → Ledger → Receipt)</span>
+            <button class="btn btn-xs btn-danger hidden" id="btn-cancel-selected-task">终止任务</button>
+          </div>
+          <div id="task-detail" class="task-detail">
+            <div class="empty-state">请从左侧选择或创建一个任务，查看决策依据、子单成交、账本分录与推理核销回执。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 3: STRATEGIES MONITOR -->
+    <section class="page" id="page-strategies">
+      <div class="strategies-grid">
+        <div class="panel">
+          <div class="panel-hdr">
+            <span>做市商临期估值盈亏与库存轨迹 (Conservative Liquidation PnL)</span>
+            <button class="btn btn-xs btn-outline" id="btn-refresh-strats">刷新</button>
+          </div>
+          <div id="mm-pnl-cards" class="kpi-grid"></div>
+          <div class="chart-box" style="height:220px;margin-top:10px;">
+            <canvas id="inventory-canvas"></canvas>
+          </div>
+          <div class="panel-hdr" style="margin-top:14px;"><span>策略实例控制</span></div>
+          <div id="strategy-table" class="table-wrap" style="max-height:260px;"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hdr">
+            <span>策略决策与改价审计日志 (DecisionRecorded)</span>
+            <span class="muted">展示触发序号、原因码与输入特征</span>
+          </div>
+          <div id="decision-feed" class="table-wrap" style="max-height:580px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 4: PRICE INDICES -->
+    <section class="page" id="page-indices">
+      <div class="indices-grid">
+        <div class="panel">
+          <div class="panel-hdr">
+            <span>TPI 固定工作负载挂牌成本指数 (P1 离线样本 · 外部参考价不写入内盘成交)</span>
+          </div>
+          <div id="tpi-cards" class="kpi-grid"></div>
+          <div class="chart-box" style="height:240px;margin-top:12px;">
+            <canvas id="tpi-canvas"></canvas>
+          </div>
+          <div class="panel-hdr" style="margin-top:14px;"><span>标准工作负载权重表 (§9.4)</span></div>
+          <table class="data-table">
+            <thead><tr><th>指数后缀</th><th>普通输入 U</th><th>缓存读取 H</th><th>输出 O</th><th>说明</th></tr></thead>
+            <tbody class="mono">
+              <tr><td>TPI-ALL</td><td>3000</td><td>0</td><td>1000</td><td>综合基准 / 合约参考价映射</td></tr>
+              <tr><td>TPI-CODE</td><td>5000</td><td>0</td><td>3000</td><td>代码评测与生成</td></tr>
+              <tr><td>TPI-REASON</td><td>1000</td><td>0</td><td>4000</td><td>长思考推理输出</td></tr>
+              <tr><td>TPI-INPUT</td><td>9000</td><td>0</td><td>1000</td><td>长文档输入</td></tr>
+              <tr><td>TPI-OUTPUT</td><td>1000</td><td>0</td><td>9000</td><td>长文本生成</td></tr>
+              <tr><td>TPI-AGENT</td><td>1000</td><td>8000</td><td>1000</td><td>预热缓存 Agent 多轮会话</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hdr">
+            <span>外部供应商端点规范化报价 (Normalized Quotes)</span>
+            <span class="muted">Decimal 微美元精确转换 · 900s 过期标记</span>
+          </div>
+          <div id="quotes-table" class="table-wrap" style="max-height:560px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 5: SCENARIO CONTROL & REPLAY -->
+    <section class="page" id="page-control">
+      <div class="control-grid">
+        <div class="panel">
+          <div class="panel-hdr"><span>五分钟课堂演示快捷推进 (Strict Event-by-Event Seek)</span></div>
+          <div class="jump-grid">
+            <button class="btn btn-outline jump-btn" data-iso="2026-12-01T08:55:00+08:00">1. 08:55:00 进入集合竞价 FBA</button>
+            <button class="btn btn-outline jump-btn" data-iso="2026-12-01T08:56:05+08:00">2. 08:56:05 观察 FBA 委托与指示价</button>
+            <button class="btn btn-outline jump-btn" data-iso="2026-12-01T09:00:05+08:00">3. 09:00:05 FBA 出清 + 切入 CLOB</button>
+            <button class="btn btn-outline jump-btn" data-iso="2026-12-01T09:05:00+08:00">4. 09:05:00 推进盘口与任务执行</button>
+            <button class="btn btn-outline jump-btn" data-iso="2026-12-31T23:50:00+08:00">5. 12-31 23:50 跳至月末临期检查</button>
+            <button class="btn btn-danger jump-btn" data-iso="2027-01-01T00:00:05+08:00">6. 01-01 00:00:05 越过到期边界 T</button>
+          </div>
+
+          <div class="panel-hdr" style="margin-top:16px;"><span>市场冲击注入控制台 (SIM Only)</span></div>
+          <form id="shock-form" class="shock-form">
+            <div class="form-row-2">
+              <label>冲击类型 kind
+                <select id="sh-kind">
+                  <option value="PRICE_CUT">PRICE_CUT · 外部参考降价 50%</option>
+                  <option value="OUTAGE">OUTAGE · 供应商端点离线 30m</option>
+                  <option value="DEADLINE_RUSH">DEADLINE_RUSH · 重度用户集中紧急需求</option>
+                  <option value="RATE_LIMIT">RATE_LIMIT · 端点速率降低 75%</option>
+                  <option value="WHALE_SWEEP">WHALE_SWEEP · 12手带保护价 IOC 扫单</option>
+                  <option value="MODEL_LAUNCH">MODEL_LAUNCH · 发布可替代外部新模型</option>
+                </select>
+              </label>
+              <label>目标 target_id
+                <select id="sh-target">
+                  <option value="PRO-202612">PRO-202612</option>
+                  <option value="FAST-202612">FAST-202612</option>
+                  <option value="mock-pro">mock-pro (外部端点)</option>
+                  <option value="mock-fast">mock-fast (外部端点)</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-row-2">
+              <label>持续时长 (分钟，留空则持续到期末)
+                <input id="sh-dur-mins" type="number" min="1" placeholder="如 30" />
+              </label>
+              <label>冲击参数 JSON
+                <input id="sh-params" type="text" value='{"cut_pct":50}' />
+              </label>
+            </div>
+            <div class="form-feedback hidden" id="sh-feedback"></div>
+            <button type="submit" class="btn btn-accent">立即注入冲击事件</button>
+          </form>
+
+          <div class="panel-hdr" style="margin-top:16px;"><span>已注入冲击记录</span></div>
+          <div id="shock-list" class="table-wrap"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hdr">
+            <span>账本守恒审计与确定性摘要 (Audit Check)</span>
+            <button class="btn btn-xs btn-primary" id="btn-audit-check">执行守恒校验</button>
+          </div>
+          <div id="audit-box" class="code-box mono">点击“执行守恒校验”查看全市场现金/IC守恒与 SHA-256 状态摘要。</div>
+
+          <div class="panel-hdr" style="margin-top:16px;"><span>只读回放控制器 (Deterministic Replay)</span></div>
+          <div class="replay-controls">
+            <div class="form-row-2">
+              <label>目标回放序号 target_seq (自动对齐到命令边界)
+                <input id="rep-target-seq" type="number" min="0" value="0" />
+              </label>
+              <div style="display:flex;align-items:flex-end;gap:8px;">
+                <button class="btn btn-primary" id="btn-start-replay">开启只读回放</button>
+                <button class="btn btn-outline hidden" id="btn-seek-replay">定位到 Seq</button>
+              </div>
+            </div>
+            <div id="replay-info" class="muted mono" style="margin-top:8px;"></div>
+          </div>
+
+          <div class="panel-hdr" style="margin-top:16px;"><span>系统实时运行指标 (Metrics)</span></div>
+          <div id="metrics-box" class="code-box mono">--</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Auth Modal -->
+  <div class="modal-backdrop hidden" id="auth-modal">
+    <div class="modal">
+      <div class="modal-hdr">
+        <strong>登录 TokenX 本地会话</strong>
+        <button class="btn btn-xs btn-outline" id="btn-close-auth">✕</button>
+      </div>
+      <p class="muted" style="margin:6px 0 12px;">请粘贴启动终端打印的本机访问凭据（operator / trader / observer）。会话使用同源 HttpOnly Cookie + CSRF 令牌。</p>
+      <form id="auth-form">
+        <label>本地访问凭据 (Credential)
+          <input id="auth-cred" type="password" placeholder="op-... / tr-... / ob-..." required />
+        </label>
+        <div class="form-feedback hidden" id="auth-feedback"></div>
+        <button type="submit" class="btn btn-primary btn-full" style="margin-top:10px;">建立安全会话</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Order Detail Drill-down Modal -->
+  <div class="modal-backdrop hidden" id="order-modal">
+    <div class="modal modal-lg">
+      <div class="modal-hdr">
+        <strong id="order-modal-title">订单全链路追溯</strong>
+        <button class="btn btn-xs btn-outline" id="btn-close-order-modal">✕</button>
+      </div>
+      <div id="order-modal-body" class="table-wrap" style="max-height:70vh;"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,188 @@
+{
+  "metadata": {
+    "source_kind": "fixture",
+    "source_url": "offline://fixtures/openrouter_endpoints.json",
+    "pricing_schema_version": 1,
+    "fx_virtual_yuan_per_usd": 7
+  },
+  "batches": [
+    {
+      "batch_id": "base-001",
+      "observed_at_ms": 1796054400000,
+      "models": {
+        "acme/fast-v1": {
+          "status": 200,
+          "data": {
+            "id": "acme/fast-v1",
+            "endpoints": [
+              {
+                "provider_name": "ProviderAlpha",
+                "tag": "alpha-us-1",
+                "quantization": "fp16",
+                "context_length": 128000,
+                "max_completion_tokens": 16384,
+                "pricing": {
+                  "prompt": "0.000001",
+                  "completion": "0.000004",
+                  "input_cache_read": "0.0000001",
+                  "input_cache_write": "0.00000125",
+                  "request": "0"
+                },
+                "latency_last_30m": {"p50": 420, "p95": 980},
+                "throughput_last_30m": {"p50": 85},
+                "uptime_last_30m": 99.8
+              },
+              {
+                "provider_name": "ProviderAlpha",
+                "tag": "alpha-us-1",
+                "quantization": "fp16",
+                "context_length": 128000,
+                "max_completion_tokens": 16384,
+                "pricing": {
+                  "prompt": "0.000001",
+                  "completion": "0.000004",
+                  "input_cache_read": "0.0000001",
+                  "request": "0"
+                },
+                "uptime_last_30m": 99.8
+              },
+              {
+                "provider_name": "ProviderBeta",
+                "tag": "beta-eu-1",
+                "quantization": "bf16",
+                "context_length": 128000,
+                "max_completion_tokens": 16384,
+                "pricing": {
+                  "prompt": "0.000001",
+                  "completion": "0.000004",
+                  "input_cache_read": "0.0000002",
+                  "request": "0"
+                },
+                "latency_last_30m": null,
+                "throughput_last_30m": null,
+                "uptime_last_30m": 99.5
+              },
+              {
+                "provider_name": "ProviderBrokenMissing",
+                "tag": "broken-missing",
+                "context_length": 128000,
+                "max_completion_tokens": 16384,
+                "pricing": {
+                  "prompt": "0.000001",
+                  "completion": null
+                }
+              },
+              {
+                "provider_name": "ProviderConditional",
+                "tag": "cond-override",
+                "context_length": 128000,
+                "max_completion_tokens": 16384,
+                "pricing": {
+                  "prompt": "0.000001",
+                  "completion": "0.000004",
+                  "overrides": [{"threshold": 32000, "prompt": "0.000002"}]
+                }
+              }
+            ]
+          }
+        },
+        "acme/pro-v1": {
+          "status": 200,
+          "data": {
+            "id": "acme/pro-v1",
+            "endpoints": [
+              {
+                "provider_name": "ProviderProA",
+                "tag": "pro-a-1",
+                "quantization": "fp16",
+                "context_length": 200000,
+                "max_completion_tokens": 32768,
+                "pricing": {
+                  "prompt": "0.000002",
+                  "completion": "0.000008",
+                  "input_cache_read": "0.0000002",
+                  "request": "0"
+                },
+                "latency_last_30m": {"p50": 850, "p95": 1800},
+                "uptime_last_30m": 99.9
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "batch_id": "t1-price-up",
+      "observed_at_ms": 1796054700000,
+      "models": {
+        "acme/fast-v1": {
+          "status": 200,
+          "data": {
+            "id": "acme/fast-v1",
+            "endpoints": [
+              {
+                "provider_name": "ProviderAlpha",
+                "tag": "alpha-us-1",
+                "quantization": "fp16",
+                "context_length": 128000,
+                "max_completion_tokens": 16384,
+                "pricing": {
+                  "prompt": "0.000001",
+                  "completion": "0.000004",
+                  "input_cache_read": "0.0000001",
+                  "request": "0"
+                },
+                "uptime_last_30m": 99.8
+              }
+            ]
+          }
+        },
+        "acme/pro-v1": {
+          "status": 200,
+          "data": {
+            "id": "acme/pro-v1",
+            "endpoints": [
+              {
+                "provider_name": "ProviderProA",
+                "tag": "pro-a-1",
+                "quantization": "fp16",
+                "context_length": 200000,
+                "max_completion_tokens": 32768,
+                "pricing": {
+                  "prompt": "0.0000026",
+                  "completion": "0.0000104",
+                  "input_cache_read": "0.00000026",
+                  "request": "0"
+                },
+                "uptime_last_30m": 99.9
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "batch_id": "t2-rate-limited",
+      "observed_at_ms": 1796055000000,
+      "models": {
+        "acme/fast-v1": {
+          "status": 429,
+          "retry_after_s": 2,
+          "error": "rate_limited"
+        },
+        "acme/pro-v1": {
+          "status": 200,
+          "data": {
+            "id": "acme/pro-v1",
+            "endpoints": []
+          }
+        }
+      }
+    },
+    {
+      "batch_id": "t3-stale-check",
+      "observed_at_ms": 1796056500000,
+      "models": {}
+    }
+  ]
+}

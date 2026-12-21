@@ -1,0 +1,47 @@
+schema_version: 1
+meter_version: meter-v1
+service_tier: STANDARD
+instruments:
+  - id: FAST-202612
+    model: fast-v1
+    ref_ticks: 100
+    quality_code_bps: 8000
+    quality_doc_bps: 8200
+    quality_batch_bps: 8100
+    external_model: mock-fast
+    context_length: 128000
+    max_completion_tokens: 16384
+  - id: PRO-202612
+    model: pro-v1
+    ref_ticks: 400
+    quality_code_bps: 9400
+    quality_doc_bps: 9500
+    quality_batch_bps: 9300
+    external_model: mock-pro
+    context_length: 200000
+    max_completion_tokens: 32768
+external_endpoints:
+  - endpoint_id: mock-fast
+    model: fast-v1
+    in_u_per_mtok: 10000000
+    cached_u_per_mtok: 1000000
+    out_u_per_mtok: 40000000
+    request_u: 0
+    quality_code_bps: 8000
+    latency_ms: 20000
+    rpm: 60
+    tpm: 120000
+    max_inflight: 4
+    cache_ttl_ms: 300000
+  - endpoint_id: mock-pro
+    model: pro-v1
+    in_u_per_mtok: 40000000
+    cached_u_per_mtok: 4000000
+    out_u_per_mtok: 160000000
+    request_u: 0
+    quality_code_bps: 9400
+    latency_ms: 20000
+    rpm: 60
+    tpm: 120000
+    max_inflight: 4
+    cache_ttl_ms: 300000

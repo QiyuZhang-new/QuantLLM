@@ -1,0 +1,13 @@
+var/
+*.so
+*.dylib
+*.o
+*.a
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+dist/
+.env
+.DS_Store
+web/node_modules/
