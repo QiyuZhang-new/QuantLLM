@@ -296,9 +296,108 @@
         }
       }
     },
+    "/runs/{run_id}/live/inventory/quote": {
+      "post": {
+        "summary": "Compare hold and resale using only BUYER free IC",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InventoryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read-only inventory plans",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryQuote"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/live/inventory/confirm": {
+      "post": {
+        "summary": "Confirm one LIMIT FOK sale without inference",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InventoryConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Original sale receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryReceipt"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Buyer or quote owner mismatch, or confirmation missing"
+          },
+          "409": {
+            "description": "REQUOTE_REQUIRED with details.quote or IDEMPOTENCY_CONFLICT"
+          },
+          "422": {
+            "description": "Invalid input or order rejected"
+          }
+        }
+      }
+    },
     "/runs/{run_id}/live/actions": {
       "post": {
-        "summary": "Operator-only bounded trading step",
+        "summary": "Local market-demo operator-only trading step",
         "parameters": [
           {
             "in": "path",
@@ -697,6 +796,304 @@
         ],
         "additionalProperties": false
       },
+      "InventoryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "instrument_id",
+          "p_bps",
+          "safety_ic",
+          "min_price_ticks",
+          "max_price_ticks",
+          "budget_u"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "instrument_id": {
+            "type": "string"
+          },
+          "p_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "safety_ic": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "min_price_ticks": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "max_price_ticks": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "budget_u": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "next_request": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "prompt",
+              "output_cap"
+            ],
+            "properties": {
+              "prompt": {
+                "type": "string",
+                "writeOnly": true,
+                "description": "1–32768 bytes UTF-8"
+              },
+              "output_cap": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8192
+              }
+            }
+          }
+        }
+      },
+      "InventoryConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "instrument_id",
+          "p_bps",
+          "safety_ic",
+          "min_price_ticks",
+          "max_price_ticks",
+          "budget_u",
+          "confirm_sale",
+          "quote_id",
+          "sell_lots",
+          "min_proceeds_u"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "instrument_id": {
+            "type": "string"
+          },
+          "p_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "safety_ic": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "min_price_ticks": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "max_price_ticks": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "budget_u": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "next_request": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "prompt",
+              "output_cap"
+            ],
+            "properties": {
+              "prompt": {
+                "type": "string",
+                "writeOnly": true,
+                "description": "1–32768 bytes UTF-8"
+              },
+              "output_cap": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8192
+              }
+            }
+          },
+          "confirm_sale": {
+            "const": true
+          },
+          "quote_id": {
+            "type": "string"
+          },
+          "sell_lots": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "min_proceeds_u": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Exact proceeds of selected plan"
+          }
+        }
+      },
+      "InventoryQuote": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "instrument_id": {
+            "type": "string"
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "asof_seq": {
+            "type": "integer"
+          },
+          "expires_ms": {
+            "type": "integer"
+          },
+          "required_ic": {
+            "type": "integer"
+          },
+          "recommended_lots": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "bid_depth_lots": {
+            "type": "integer"
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "break_even": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "numerator": {
+                "type": "integer"
+              },
+              "denominator": {
+                "type": "integer"
+              }
+            }
+          },
+          "flows": {
+            "type": "object"
+          },
+          "sell_block": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plans": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sell_lots": {
+                  "type": "integer"
+                },
+                "proceeds_u": {
+                  "type": "integer"
+                },
+                "remaining_ic": {
+                  "type": "integer"
+                },
+                "buy_lots": {
+                  "type": "integer"
+                },
+                "rebuy_u": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "score": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "expected_net_x10000": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "vs_hold_x10000": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Plan minus hold, in 1/10000 virtual u"
+                }
+              }
+            }
+          }
+        }
+      },
+      "InventoryReceipt": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "order": {
+            "type": "object"
+          },
+          "decision": {
+            "type": "object"
+          },
+          "trades": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "proceeds_u": {
+            "type": "integer"
+          },
+          "remaining_ic": {
+            "type": "integer"
+          },
+          "cash_free_u": {
+            "type": "integer"
+          },
+          "net_u": {
+            "type": "integer"
+          }
+        }
+      },
       "MarketAction": {
         "type": "object",
         "required": [
@@ -712,7 +1109,8 @@
             "enum": [
               "RELEASE",
               "SWEEP",
-              "REQUOTE"
+              "REQUOTE",
+              "INVENTORY_BID"
             ]
           }
         }

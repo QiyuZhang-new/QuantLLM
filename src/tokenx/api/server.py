@@ -702,8 +702,12 @@ class TokenXRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, rt.live.estimate(body))
             elif parts[2:] == ["quotes"]:
                 self._send_json(200, rt.live.quotes.quote(body, sess.actor_id))
+            elif parts[2:] == ["inventory", "quote"]:
+                self._send_json(200, rt.live.inventory.quote(body, sess.actor_id, sess.role))
+            elif parts[2:] == ["inventory", "confirm"]:
+                self._send_json(200, rt.live.inventory.confirm(body, sess.actor_id, idem, sess.role))
             elif parts[2:] == ["actions"]:
-                if sess.role != "operator" or not rt.live.competition:
+                if sess.role != "operator" or not rt.live.competition or not rt.live.provider.simulated:
                     self._send_error_json(403, "FORBIDDEN", "Competition operator required.")
                     return
                 self._send_json(200, rt.live.competition.step(body, sess.actor_id, idem))

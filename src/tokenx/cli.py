@@ -279,7 +279,8 @@ def main(argv=None) -> int:
         market.add_argument("--port", type=int, default=8010 if name == "market-demo" else 8011)
         market.add_argument("--run-id")
         market.add_argument("--storage-dir")
-        market.add_argument("--autonomous", action="store_true")
+        if name == "market-demo":
+            market.add_argument("--autonomous", action="store_true")
         market.set_defaults(func=cmd_serve, host="127.0.0.1", scenario="paper_live", seed=42, days=None)
     sub.add_parser("doctor", help="Authenticated model discovery only").set_defaults(func=cmd_doctor)
     sub.add_parser("live-smoke", help="One confirmed local Qoder generation").set_defaults(func=cmd_live_smoke)

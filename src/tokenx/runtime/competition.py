@@ -14,7 +14,7 @@ class Competition:
     def __init__(self, rt, autonomous):
         self.rt = rt
         self.spec = rt.cfg.raw["competition"]
-        self.autonomous = autonomous
+        self.autonomous = bool(autonomous and rt.provider.simulated and self.spec["profile"] == "market-demo")
         self.next_tick = time.monotonic() + self.spec["refresh_ms"] / 1000
 
     def bootstrap(self):
@@ -51,7 +51,9 @@ class Competition:
         if not isinstance(body, dict) or set(body) != {"action", "instrument_id"}:
             raise ValidationError("BAD_ACTION", "请选择策略和合约。")
         action, iid = body["action"], body["instrument_id"]
-        if action not in ("RELEASE", "SWEEP", "REQUOTE") or not isinstance(iid, str) or iid not in rt.projection.instruments:
+        if not rt.provider.simulated or self.spec["profile"] != "market-demo":
+            raise ValidationError("FORBIDDEN", "课堂分步操作仅在本机模拟市场开放。", status_code=403)
+        if action not in ("RELEASE", "SWEEP", "REQUOTE", "INVENTORY_BID") or not isinstance(iid, str) or iid not in rt.projection.instruments:
             raise ValidationError("BAD_ACTION", "未知策略或合约。")
         with rt._lock:
             fp = rt._compute_fingerprint("MarketAction", actor, body)
@@ -62,11 +64,26 @@ class Competition:
                 rt.sync_paper_clock()
                 if rt.stopped or rt.queue.now_ms >= rt.cfg.expiry_ms:
                     raise ValidationError("EXPIRED", "市场已关闭。")
+                if action == "INVENTORY_BID":
+                    bid = self.spec["classroom"].get("inventory_bid")
+                    if (not bid or rt.projection.instruments[iid]["model"] != bid["model"] or
+                            not any(r["state"] == "SETTLED" and r["instrument_id"] == iid
+                                    and r["account_id"] == "BUYER" for r in rt.projection.reservations.values())):
+                        raise ValidationError("NOT_READY", "请先在新课堂账本完成指定模型的交割。")
+                    if any(d["reason_code"] == action for d in rt.projection.decisions):
+                        raise ValidationError("ALREADY_PLACED", "课堂买单已触发。")
+                    asks = rt.projection.get_book(iid)["asks"]
+                    if asks and asks[0]["price_ticks"] <= bid["price_ticks"]:
+                        raise ValidationError("WOULD_CROSS", "买价会立即成交，无法作为课堂挂单。")
                 # Claim the operation before any order. Never resume a half-finished
                 # set of participant decisions after a process crash.
                 marker = self._record(actor, "MARKET_STEP", action, body, key=key, fingerprint=fp)
                 trigger = marker["decision_id"]
-                if action == "SWEEP":
+                if action == "INVENTORY_BID":
+                    self._trade("WHALE", iid, trigger, [Intent(
+                        "PLACE", "WHALE_INVENTORY_BID", rt.engine.last_seq(), side="BUY", tif="GTC",
+                        post_only=True, price_ticks=bid["price_ticks"], qty_lots=bid["qty_lots"])])
+                elif action == "SWEEP":
                     params = self.spec["sweep"]
                     self._trade("WHALE", iid, trigger, [Intent(
                         "PLACE", "WHALE_SWEEP", rt.engine.last_seq(), side="BUY", tif="IOC",

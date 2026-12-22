@@ -1,5 +1,6 @@
 import { formatBJ, formatBJTime, formatIC, formatRemaining, formatU, newIdemKey } from "/format.js";
 import { actionText, bindChoices, decisionText, renderQuote } from "/comparison.js";
+import { bindInventory } from "/inventory.js";
 
 const el = name => document.getElementById("live-" + name);
 const labels = {
@@ -13,7 +14,8 @@ const labels = {
 };
 
 function info(name, rows) {
-  el(name).replaceChildren(...rows.map(([title, value]) => {
+  const target = typeof name === "string" ? el(name) : name;
+  target.replaceChildren(...rows.map(([title, value]) => {
     const cell = document.createElement("div");
     cell.className = "muted";
     const strong = document.createElement("strong");
@@ -82,6 +84,7 @@ export function bindLive(state, api, prefix) {
   const post = (path, body, idem = newIdemKey()) => api(prefix() + "/live/" + path, {
     method: "POST", body: JSON.stringify(body), headers: { "Idempotency-Key": idem },
   });
+  const inventory = bindInventory({post, here, refresh, poll, info});
   function invalidate() {
     preview = null;
     key = null;
@@ -98,6 +101,7 @@ export function bindLive(state, api, prefix) {
     clearTimeout(timer);
     busy = false;
     activeJob = market = null;
+    inventory.reset();
     el("form").reset();
     choices.reset();
     el("steps").classList.add("hidden");
@@ -139,9 +143,10 @@ export function bindLive(state, api, prefix) {
     market = data;
     const demo = data.simulated_gateway;
     el("steps").classList.toggle("hidden", data.profile === "paper");
-    el("controls").classList.toggle("hidden", state.auth.role !== "operator");
+    el("controls").classList.toggle("hidden", !demo || state.auth.role !== "operator");
+    inventory.updateMarket(data);
     el("profile").textContent = (demo ? "课堂 · 回环模拟网关" : "PAPER · 真实推理") +
-      (data.autonomous ? " · 自主报价开启" : " · 仅分步触发");
+      (data.autonomous ? " · 自主报价开启" : demo ? " · 仅分步触发" : " · 虚拟资金");
     el("badge").textContent = demo ? "模拟网关 · BUYER" : "真实调用 · BUYER";
     el("warning").textContent = demo ? "仅访问本机模拟模型。虚拟资金采购，按模拟回执核销 IC。" :
       "发送将消耗真实上游权益。采购使用虚拟资金，调用核销 IC。请勿输入密钥。";
@@ -175,6 +180,7 @@ export function bindLive(state, api, prefix) {
     }
     activeJob = result.task_id;
     draw(result);
+    inventory.display(result);
     busy = ["DISPATCHED", "RESERVED"].includes(result.state);
     el("estimate").disabled = busy;
     clearTimeout(timer);
@@ -290,6 +296,7 @@ export function bindLive(state, api, prefix) {
     const id = event.target.value;
     el("used").value = "";
     if (!id || busy) return;
+    inventory.reset();
     invalidate();
     if (event.target === el("recent")) el("pending").value = id;
     activeJob = id;

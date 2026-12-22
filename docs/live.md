@@ -95,7 +95,32 @@ TokenX 只持久化幂等指纹、任务与成交数据、计量和脱敏状态�
 | GET `/calls/{task_id}` | 轮询任务、实际成交、冻结、回答及核销结果 |
 | POST `/calls/{task_id}/reconcile` | 仅 operator，提交 `confirmed=true` 与整数 `used_ic` |
 
-## 本次验收记录
+### 库存试算和转售
+
+路径前缀仍为 `/api/v1/runs/{run_id}/live`。沿用 BUYER 的 trader 或 operator 身份、会话 CSRF 校验和 `Idempotency-Key`。请求不能指定卖方账户、网关或密钥。完整字段见 [OpenAPI](openapi.json)。
+
+1. `POST /inventory/quote` 提交下列字段。合约和任务必须来自本运行中 BUYER 已按 INTERNAL 核销的同一笔调用。省略 `next_request` 时直接使用已记录的 `reserved_ic`。可选 `next_request` 只接受 `prompt` 和 `output_cap`，用已有估算器计算新预留量，正文不落盘。试算仅在内存保存报价摘要，不记交易事件，不预调用。
+
+```json
+{
+  "instrument_id": "<交割返回的 instrument_id>",
+  "task_id": "<交割返回的 task_id>",
+  "p_bps": 2000,
+  "safety_ic": 0,
+  "min_price_ticks": 80,
+  "max_price_ticks": 160,
+  "budget_u": 30000
+}
+```
+
+2. `plans` 从保留行开始，包含各档回款、可用余量、补仓手数与成本、未满足约束的原因。`expected_net_x10000` 和 `vs_hold_x10000` 均除以 10,000 得虚拟 u，后者为该行期望净支出减保留行的期望净支出，负值代表少花。不可比时为 null。`recommended_lots` 为 0 表示保留，为 null 表示无可行方案。保留不发订单，也不需要确认接口。
+3. `POST /inventory/confirm` 原样重传试算字段，再加 `quote_id`、`sell_lots`、`min_proceeds_u` 和 `confirm_sale: true`。手数必须为正并对应一条可行方案，最低总回款必须等于该行的 `proceeds_u`，最低单价必须与试算一致。选择可与推荐不同。成交由一张 `LIMIT FOK` 完成，卖出不调用模型。返回 `order_id`、`trades`、`proceeds_u`、`remaining_ic`、`cash_free_u`、`net_u` 和脱敏决策。每个已核销任务最多成功转售一次。
+4. 报价默认有效 120 秒，最晚至本合约到期。未确认的报价限内存 256 份，重启失效。在单写锁中先查已提交的幂等记录，再重算余额、可成交队列和全部方案。报价失效返回 HTTP 409 `REQUOTE_REQUIRED`，用 `details.quote` 更新界面，再由用户选择。重复发送已成交请求时沿用原键和原参数，重启后也能取回当时的回执。同键异参返回 409 `IDEMPOTENCY_CONFLICT`。
+5. `GET /calls/{task_id}` 的 `inventory_sale` 是这笔转售当时的凭证，`flows` 是 BUYER 在该月度合约上的最新累计流量，含手动成交。后续调用仍按原流程独立确认。若需相同模型，把候选集限制为原合约，或使用「指定模型」。
+
+仅在 `market-demo` 且 operator 登录时，`POST /actions` 可提交 `action=INVENTORY_BID` 和 A 的 `instrument_id`。模拟 A 完成交割后才可触发。该操作从课堂配置读取价量，提交 WHALE 的 GTC 限价买单，全盘仅触发一次。真实 PAPER 禁用这组课堂操作。网页没有到期快进入口。
+
+## 原单模型验收记录
 
 2026-12-21 在 macOS 上运行。离线测试共 32 组通过，其中 11 组使用回环假网关，覆盖部分成交、并发冻结、幂等、权限、超时、断连、429、异常 usage、写盘失败、跨月在途结算和恢复。无头 Chrome 在本地假网关完成登录至核销流程，含脚本标签的回答按纯文本展示，切换观察者会清空回答。
 

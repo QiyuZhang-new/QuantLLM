@@ -147,6 +147,50 @@
             <div class="muted mono" id="live-receipt"></div>
             <div class="muted">每个未缓存输入计 1 IC，缓存输入计 0.1 IC，输出计 4 IC，合计向上取整。</div>
           </div>
+          <section class="panel hidden" id="inv-panel">
+            <div class="panel-hdr">卖出还是保留 <span class="badge open" id="inv-model"></span></div>
+            <div id="inv-actual" class="live-info"></div>
+            <div id="inv-book" class="mono muted"></div>
+            <div id="inv-receipt" aria-live="polite"></div>
+            <form id="inv-form" autocomplete="off">
+              <fieldset id="inv-controls">
+                <div class="inv-line">
+                  <label for="inv-prob">到期前再来一次的主观概率</label>
+                  <output id="inv-percent" for="inv-prob"></output>
+                  <button class="btn btn-sm" id="inv-low" type="button" data-bps="2000">20%</button>
+                  <button class="btn btn-sm" id="inv-high" type="button" data-bps="8000">80%</button>
+                </div>
+                <input id="inv-prob" type="range" min="0" max="10000" step="1" value="5000">
+                <div class="inv-inputs">
+                  <label>安全库存 IC<input type="number" id="inv-safety" min="0" value="0" required></label>
+                  <label>最低卖价 ticks<input type="number" id="inv-min" min="1" max="100000" value="1" required></label>
+                  <label>补仓限价 ticks<input type="number" id="inv-max" min="1" max="100000" required></label>
+                  <label>补仓预算 u<input type="number" id="inv-budget" min="0" required></label>
+                </div>
+                <label class="live-check"><input type="checkbox" id="inv-custom">改用上方消息与输出上限预览其他请求，仍锁定本合约</label>
+                <div class="muted">只考虑零次或一次任务，假设补仓盘口维持当前快照，到期残值为零。概率由你填写。试算不会挂单或调用模型。</div>
+                <div class="inv-line">
+                  <button class="btn btn-accent" type="submit" id="inv-quote">复用本次预留并试算</button>
+                  <button class="btn hidden" type="button" id="inv-bid"></button>
+                </div>
+                <div id="inv-error" role="alert"></div>
+                <div id="inv-preview" class="hidden">
+                  <div class="muted" id="inv-details"></div>
+                  <strong id="inv-why" aria-live="polite"></strong>
+                  <div id="inv-threshold"></div>
+                  <div class="live-scroll">
+                    <table id="inv-table">
+                      <thead><tr><th>选择</th><th>回款 u</th><th>剩余 IC</th><th>再来时补仓</th><th>累计期望净支出</th><th>相对保留</th></tr></thead>
+                      <tbody id="inv-rows"></tbody>
+                    </table>
+                  </div>
+                  <div id="inv-levels" class="muted"></div>
+                  <button class="btn btn-primary" type="button" id="inv-confirm" disabled>请选择要卖的手数</button>
+                </div>
+              </fieldset>
+            </form>
+            <button class="btn btn-outline" type="button" id="inv-next">回到指定模型，试算下一次任务</button>
+          </section>
           <div class="panel hidden" id="live-review">
             <div class="panel-hdr">待对账 <button class="btn btn-sm" id="live-refresh">刷新</button></div>
             <select id="live-pending"></select>

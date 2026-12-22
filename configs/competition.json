@@ -20,6 +20,7 @@
   },
   "sweep": {"qty_lots": 2, "limit_ticks": 160},
   "classroom": {
+    "inventory_bid": {"model": "sim/A", "price_ticks": 85, "qty_lots": 1},
     "light_lots": 7,
     "forecast_days": 5,
     "offers": [

@@ -11,6 +11,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
+from tokenx.execution.router import SmartRouter
+
 INTERVAL_MS = {
     "1m": 60_000,
     "5m": 300_000,
@@ -566,17 +568,31 @@ class MarketProjection:
                 "timeline": timeline,
             }
 
-    def estimate_liquidation_value_u(self, instrument_id: str, total_lots: int, tick_size_u: int = 100) -> Tuple[int, int]:
+    def account_flows(self, account_id: str, instrument_id: str) -> Dict[str, Any]:
+        """Actual contract cash flows and consumption, including manual fills and frozen inventory."""
+        with self._lock:
+            trades = self.trades.get(instrument_id, ())
+            bought = sum(t["turnover_u"] for t in trades if t["buyer_account_id"] == account_id)
+            sold = sum(t["turnover_u"] for t in trades if t["seller_account_id"] == account_id)
+            fees = sum(r.get("charged_u", 0) for r in self.reservations.values()
+                       if r["account_id"] == account_id and r.get("instrument_id") == instrument_id)
+            pos = self.get_account_balances(account_id)["positions"][instrument_id]
+            return {"purchases_u": bought, "resale_u": sold, "charged_u": fees,
+                    "net_u": bought + fees - sold, **pos}
+
+    def estimate_liquidation_value_u(self, instrument_id: str, total_lots: int, tick_size_u: int = 100,
+                                     account_id: Optional[str] = None) -> Tuple[int, int]:
         """Conservative liquidation value sweeping executable bids per §8.5; returns (value_u, uncovered_lots)."""
-        book = self.books.get(instrument_id, {"BUY": {}})
+        with self._lock:
+            bids, _ = SmartRouter.executable_bids(self.orders.values(), instrument_id, account_id)
         rem = total_lots
         val_u = 0
-        for px, qty in sorted(book["BUY"].items(), reverse=True):
-            if rem <= 0:
-                break
-            take = min(rem, qty)
-            val_u += take * px * tick_size_u
+        for level in bids:
+            take = min(rem, level["qty_lots"])
+            val_u += take * level["price_ticks"] * tick_size_u
             rem -= take
+            if not rem:
+                break
         return val_u, rem
 
     def get_metrics(self) -> Dict[str, Any]:
@@ -638,11 +654,10 @@ class MarketProjection:
                 pos_detail = {}
                 for iid, inst in self.instruments.items():
                     init_lots = self.initial_ic_by_account.get((aid, iid), 0) // 1000
-                    ref = inst.get("ref_ticks") or 0
-                    init_eq += init_lots * ref * 100
+                    # At issuance the book is empty. Uncovered lots have no executable value.
                     pos = self.positions.get((aid, iid))
                     cur_lots = ((pos["free_ic"] + pos["order_ic"]) // 1000) if pos else 0
-                    liq_u, uncov = self.estimate_liquidation_value_u(iid, cur_lots)
+                    liq_u, uncov = self.estimate_liquidation_value_u(iid, cur_lots, account_id=aid)
                     cur_eq += liq_u
                     uncovered_total += uncov
                     if cur_lots > 0 or init_lots > 0:

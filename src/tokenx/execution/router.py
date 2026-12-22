@@ -77,10 +77,18 @@ class SmartRouter:
 
     @staticmethod
     def executable_asks(orders, iid, account_id):
-        """FIFO prefix only. CANCEL_AGGRESSOR also blocks later sellers at the same price."""
-        resting = sorted((o for o in orders if o["instrument_id"] == iid and o["side"] == "SELL"
+        return SmartRouter._executable(orders, iid, account_id, "SELL", 1)
+
+    @staticmethod
+    def executable_bids(orders, iid, account_id):
+        return SmartRouter._executable(orders, iid, account_id, "BUY", -1)
+
+    @staticmethod
+    def _executable(orders, iid, account_id, side, direction):
+        """Only the FIFO prefix before an own order is executable, even at the same price."""
+        resting = sorted((o for o in orders if o["instrument_id"] == iid and o["side"] == side
                           and o["leaves_lots"] and o["status"] in ("OPEN", "PARTIALLY_FILLED")),
-                         key=lambda o: (o["price_ticks"], o["accepted_seq"]))
+                         key=lambda o: (direction * o["price_ticks"], o["accepted_seq"]))
         levels = []
         for order in resting:
             price = order["price_ticks"]

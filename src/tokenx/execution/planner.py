@@ -226,6 +226,12 @@ class TaskExecutionManager:
         iid = book["instrument_id"]
         free = balances["positions"][iid]["free_ic"]
         need = compute_worst_case_ic(estimate.input_upper, estimate.output_cap)
+        purchase = self.plan_purchase(book, free, need, balances["cash_free_u"], budget_u, max_price_ticks, auto_buy)
+        return {**purchase, "input_upper": estimate.input_upper, "output_cap": estimate.output_cap}
+
+    def plan_purchase(self, book, free, need, cash_free_u, budget_u, max_price_ticks, auto_buy=True):
+        """Read-only sweep shared by actual delivery planning and inventory counterfactuals."""
+        iid = book["instrument_id"]
         lots = ceil_div(max(0, need - free), self.lot_ic)
         asks = [a for a in book["asks"] if a["price_ticks"] <= max_price_ticks]
         filled, cost, worst = self.router.sweep_ask_cost(asks, lots)
@@ -242,7 +248,7 @@ class TaskExecutionManager:
                 reason = "PRICE_LIMIT"
             else:
                 reason = "INSUFFICIENT_DEPTH"
-        elif cost > min(budget_u, balances["cash_free_u"]):
+        elif cost > min(budget_u, cash_free_u):
             reason = "BUDGET_OR_CASH_EXCEEDED"
         orders = []
         remaining = lots
@@ -253,7 +259,7 @@ class TaskExecutionManager:
             orders.append({"instrument_id": iid, "type": "LIMIT", "tif": "IOC", "side": "BUY",
                            "price_ticks": level["price_ticks"], "qty_lots": qty})
             remaining -= qty
-        return {"instrument_id": iid, "input_upper": estimate.input_upper, "output_cap": estimate.output_cap,
+        return {"instrument_id": iid,
                 "missing_ic": max(0, need - free),
                 "average_ticks": {"sum_ticks": cost // self.tick_size_u, "lots": filled} if filled else None,
                 "required_ic": need, "free_ic": free, "buy_lots": lots, "executable_lots": filled,

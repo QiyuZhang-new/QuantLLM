@@ -7,6 +7,7 @@ from tokenx.config import canonical_json
 from tokenx.execution.comparison import ModelQuotes
 from tokenx.execution.meter import metered_ic
 from tokenx.runtime.competition import Competition
+from tokenx.runtime.inventory import InventorySales
 from tokenx.schemas.models import ValidationError, validate_comparison, validate_live_request, validate_reconciliation
 from tokenx.storage.journal import IdempotencyConflict, JournalWriteError
 
@@ -16,6 +17,7 @@ class LiveExecution:
         self.rt = runtime
         self.provider = provider
         self.quotes = ModelQuotes(runtime)
+        self.inventory = InventorySales(runtime)
         self.competition = Competition(runtime, autonomous) if "competition" in runtime.cfg.raw else None
         self.pool = ThreadPoolExecutor(max_workers=runtime.cfg.rate["max_inflight"], thread_name_prefix="paper")
         self.answers = {}  # bounded, actor-private and memory-only
@@ -42,6 +44,11 @@ class LiveExecution:
         rt = self.rt
         with rt._lock:
             balances = rt.projection.get_account_balances("BUYER")
+            bid = None
+            if operator and self.provider.simulated and self.competition:
+                spec = self.competition.spec["classroom"].get("inventory_bid")
+                if spec and not any(d["reason_code"] == "INVENTORY_BID" for d in rt.projection.decisions):
+                    bid = spec
             verified = {r["instrument_id"] for r in rt.projection.reservations.values()
                         if r["state"] == "SETTLED" and self.receipts.get(r["task_id"], {}).get("reported")}
             models = []
@@ -54,7 +61,7 @@ class LiveExecution:
                                "light": self.competition.supply(inst.id) if operator and self.competition else None,
                                "position": balances["positions"][inst.id]})
             return {"models": models, "cash_free_u": balances["cash_free_u"], "expiry_ms": rt.cfg.expiry_ms,
-                    "profile": rt.cfg.raw.get("competition", {}).get("profile", "paper"),
+                    "profile": rt.cfg.raw.get("competition", {}).get("profile", "paper"), "classroom_bid": bid,
                     "autonomous": bool(self.competition and self.competition.autonomous),
                     "asof_seq": rt.engine.last_seq(), "simulated_gateway": self.provider.simulated,
                     "meter": "meter-v1", "lot_ic": rt.cfg.lot_ic, "tick_size_u": rt.cfg.tick_size_u,
@@ -259,11 +266,14 @@ class LiveExecution:
             return {"task_id": tid, "model": self.rt.projection.instruments[iid]["model"],
                     "simulated_gateway": self.provider.simulated,
                     "instrument_id": iid, "state": call.get("state", task["state"]),
+                    "budget_u": task["budget_u"], "max_price_ticks": task["max_price_ticks"],
                     "reason": "RECEIPT_ERROR" if tid in self.errors else task.get("reason_code"),
                     "estimate": trace["decisions"][0]["features"] if trace["decisions"] else {},
                     "trades": trace["trades"], "orders": trace["child_orders"], "reservation": call,
                     "cost_u": sum(tr["turnover_u"] for tr in trace["trades"]),
                     "position": bal["positions"][iid], "cash_free_u": bal["cash_free_u"],
+                    "flows": self.rt.projection.account_flows("BUYER", iid),
+                    "inventory_sale": self.inventory.completed.get(tid),
                     "answer": answer if actor == owner else None, **self.receipts.get(tid, {})}
 
     def recover(self):
@@ -271,6 +281,8 @@ class LiveExecution:
         rt = self.rt
         for cmd in rt.journal.load_commands(rt.run_id):
             p = cmd["envelope"]["payload"]
+            if cmd["envelope"]["kind"] == "PlaceOrder" and "inventory_decision" in p and cmd["reply"]["accepted"]:
+                self.inventory.restore(cmd["reply"], p["inventory_decision"])
             if "reported" in p:
                 tid = rt.projection.reservations[p["reservation_id"]]["task_id"]
                 self.receipts[tid] = {k: p.get(k) for k in ("reported", "upstream_credit", "gateway_request_id")}

@@ -62,7 +62,7 @@ demo: build
 doctor paper live-smoke: build
 	@PYTHONPATH=src $(PYTHON) -m tokenx.cli $@
 
-.PHONY: market-demo paper-market test-market market-check
+.PHONY: market-demo paper-market test-market market-check inventory-check
 market-demo paper-market: build
 	@PYTHONPATH=src $(PYTHON) -m tokenx.cli $@ $(if $(RUN_ID),--run-id "$(RUN_ID)") $(if $(filter 1,$(AUTONOMOUS)),--autonomous) $(if $(PORT),--port "$(PORT)")
 
@@ -71,6 +71,9 @@ test-market: build
 
 market-check: build
 	PYTHONPATH=src:tests $(PYTHON) -m unittest test_market.MarketTest.test_classroom -v
+
+inventory-check: build
+	PYTHONPATH=src:tests $(PYTHON) -m unittest test_inventory.InventoryTest.test_four_paths -v
 
 test-live-local: build
 	PYTHONPATH=src $(PYTHON) -m unittest discover -s tests -p "test_live*.py" -v

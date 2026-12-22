@@ -91,6 +91,12 @@ def validate_live_request(body, confirm=False):
             raise ValidationError("CONFIRM_REQUIRED", "请明确确认真实调用。", status_code=403)
     if set(d) - fields:
         raise ValidationError("UNKNOWN_FIELDS", "Unsupported live request fields")
+    return {"instrument_id": _req_str(d, "instrument_id", pattern=ENTITY_ID_RE),
+            "budget_u": _req_int(d, "budget_u", 1), "max_price_ticks": _req_int(d, "max_price_ticks", 1, 100000),
+            "auto_buy": _req_bool(d, "auto_buy"), **_validate_message(d)}
+
+
+def _validate_message(d):
     prompt = _req_str(d, "prompt")
     try:
         size = len(prompt.encode("utf-8"))
@@ -98,9 +104,7 @@ def validate_live_request(body, confirm=False):
         raise ValidationError("BAD_PROMPT", "Invalid UTF-8") from None
     if size > 32_768:
         raise ValidationError("BAD_PROMPT", "Prompt exceeds 32768 bytes")
-    return {"instrument_id": _req_str(d, "instrument_id", pattern=ENTITY_ID_RE), "prompt": prompt,
-            "budget_u": _req_int(d, "budget_u", 1), "max_price_ticks": _req_int(d, "max_price_ticks", 1, 100000),
-            "output_cap": _req_int(d, "output_cap", 1, 8192), "auto_buy": _req_bool(d, "auto_buy")}
+    return {"prompt": prompt, "output_cap": _req_int(d, "output_cap", 1, 8192)}
 
 
 def validate_comparison(body, confirm=False):
@@ -133,6 +137,33 @@ def validate_comparison(body, confirm=False):
                       instrument_id=_req_str(d, "instrument_id", pattern=ENTITY_ID_RE),
                       max_cost_u=_req_int(d, "max_cost_u", 0))
     return params
+
+
+def validate_inventory(body, confirm=False):
+    d = _require_dict(body)
+    names = {"instrument_id", "task_id", "p_bps", "safety_ic", "min_price_ticks",
+             "max_price_ticks", "budget_u", "next_request"}
+    if confirm:
+        names.update(("quote_id", "sell_lots", "min_proceeds_u", "confirm_sale"))
+    if set(d) - names:
+        raise ValidationError("UNKNOWN_FIELDS", "不支持的库存决策字段。")
+    req = {"instrument_id": _req_str(d, "instrument_id", pattern=ENTITY_ID_RE),
+           "task_id": _req_str(d, "task_id", pattern=ENTITY_ID_RE),
+           "p_bps": _req_int(d, "p_bps", 0, 10000), "safety_ic": _req_int(d, "safety_ic", 0),
+           "min_price_ticks": _req_int(d, "min_price_ticks", 1, 100000),
+           "max_price_ticks": _req_int(d, "max_price_ticks", 1, 100000),
+           "budget_u": _req_int(d, "budget_u", 0)}
+    if "next_request" in d:
+        item = _require_dict(d["next_request"])
+        if set(item) != {"prompt", "output_cap"}:
+            raise ValidationError("BAD_PREVIEW", "其他请求只需消息和输出上限。")
+        req["next_request"] = _validate_message(item)
+    if confirm:
+        if d.get("confirm_sale") is not True:
+            raise ValidationError("CONFIRM_REQUIRED", "请单独确认卖出。", status_code=403)
+        req.update(quote_id=_req_str(d, "quote_id", pattern=ENTITY_ID_RE),
+                   sell_lots=_req_int(d, "sell_lots", 1), min_proceeds_u=_req_int(d, "min_proceeds_u", 1))
+    return req
 
 
 def validate_reconciliation(body):
@@ -362,6 +393,18 @@ def build_openapi_spec() -> Dict[str, Any]:
     required = ["prompt", "instrument_ids", "budget_u", "max_price_ticks", "output_cap", "task_kind"]
     confirmation = {"quote_id": string, "instrument_id": string, "confirm_live": {"const": True},
                     "max_cost_u": {"type": "integer", "minimum": 0}}
+    inventory = {
+        "task_id": string, "instrument_id": string,
+        "p_bps": {"type": "integer", "minimum": 0, "maximum": 10000},
+        "safety_ic": {"type": "integer", "minimum": 0, "maximum": MAX_SAFE_INT},
+        "min_price_ticks": fields["max_price_ticks"], "max_price_ticks": fields["max_price_ticks"],
+        "budget_u": {"type": "integer", "minimum": 0, "maximum": MAX_SAFE_INT},
+        "next_request": {"type": "object", "additionalProperties": False, "required": ["prompt", "output_cap"],
+                         "properties": {k: fields[k] for k in ("prompt", "output_cap")}}}
+    inventory_fields = [name for name in inventory if name != "next_request"]
+    sale = {"confirm_sale": {"const": True}, "quote_id": string,
+            "sell_lots": {"type": "integer", "minimum": 1},
+            "min_proceeds_u": {"type": "integer", "minimum": 1, "description": "Exact proceeds of selected plan"}}
 
     def content(name):
         return {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/" + name}}}}
@@ -411,7 +454,15 @@ def build_openapi_spec() -> Dict[str, Any]:
                 "QuoteConfirmation", {"200": {"description": "Existing task or blocked purchase"},
                                       "202": {"description": "Submitted to the delivery worker"},
                                       "409": {"description": "REQUOTE_REQUIRED with details.reason and details.quote (ModelQuote), or IDEMPOTENCY_CONFLICT"}}),
-            "/runs/{run_id}/live/actions": live_post("Operator-only bounded trading step", "MarketAction",
+            "/runs/{run_id}/live/inventory/quote": live_post("Compare hold and resale using only BUYER free IC",
+                "InventoryRequest", {"200": {"description": "Read-only inventory plans", **content("InventoryQuote")}}),
+            "/runs/{run_id}/live/inventory/confirm": live_post("Confirm one LIMIT FOK sale without inference",
+                "InventoryConfirmation", {
+                    "200": {"description": "Original sale receipt", **content("InventoryReceipt")},
+                    "403": {"description": "Buyer or quote owner mismatch, or confirmation missing"},
+                    "409": {"description": "REQUOTE_REQUIRED with details.quote or IDEMPOTENCY_CONFLICT"},
+                    "422": {"description": "Invalid input or order rejected"}}),
+            "/runs/{run_id}/live/actions": live_post("Local market-demo operator-only trading step", "MarketAction",
                 {"200": {"description": "Trading decisions with balances and order IDs"}}),
             "/runs/{run_id}/live/calls": {"post": {"summary": "Confirm one real delivery with Idempotency-Key", "responses": {"202": {"description": "Submitted"}, "200": {"description": "Existing task or blocked purchase"}}}},
             "/runs/{run_id}/live/calls/{task_id}": {"get": {"summary": "Private answer and settlement", "responses": {"200": {"description": "Delivery"}}}},
@@ -445,9 +496,28 @@ def build_openapi_spec() -> Dict[str, Any]:
                                  "additionalProperties": False},
                 "QuoteConfirmation": {"type": "object", "properties": {**fields, **confirmation},
                                       "required": required + list(confirmation), "additionalProperties": False},
+                "InventoryRequest": {"type": "object", "additionalProperties": False,
+                                     "required": inventory_fields, "properties": inventory},
+                "InventoryConfirmation": {"type": "object", "additionalProperties": False,
+                                          "required": inventory_fields + list(sale), "properties": {**inventory, **sale}},
+                "InventoryQuote": {"type": "object", "properties": {
+                    "quote_id": string, "task_id": string, "instrument_id": string, "account_id": string,
+                    "run_id": string, "asof_seq": integer, "expires_ms": integer, "required_ic": integer,
+                    "recommended_lots": maybe_amount, "bid_depth_lots": integer, "explanation": string,
+                    "break_even": {"type": ["object", "null"], "properties": {"numerator": integer, "denominator": integer}},
+                    "flows": {"type": "object"}, "sell_block": {"type": ["string", "null"]},
+                    "plans": {"type": "array", "items": {"type": "object", "properties": {
+                        "sell_lots": integer, "proceeds_u": integer, "remaining_ic": integer,
+                        "buy_lots": integer, "rebuy_u": maybe_amount, "reason": {"type": ["string", "null"]},
+                        "score": maybe_amount, "expected_net_x10000": maybe_amount,
+                        "vs_hold_x10000": {**maybe_amount, "description": "Plan minus hold, in 1/10000 virtual u"}}}}}},
+                "InventoryReceipt": {"type": "object", "properties": {
+                    "order_id": string, "order": {"type": "object"}, "decision": {"type": "object"},
+                    "trades": {"type": "array", "items": {"type": "object"}}, "proceeds_u": integer,
+                    "remaining_ic": integer, "cash_free_u": integer, "net_u": integer}},
                 "MarketAction": {"type": "object", "required": ["action", "instrument_id"],
                                  "additionalProperties": False, "properties": {
-                                     "instrument_id": string, "action": {"enum": ["RELEASE", "SWEEP", "REQUOTE"]}}},
+                                     "instrument_id": string, "action": {"enum": ["RELEASE", "SWEEP", "REQUOTE", "INVENTORY_BID"]}}},
                 "ModelQuote": {"type": "object", "properties": {
                     "quote_id": string, "run_id": string, "account_id": string, "meter": string,
                     "quoted_ms": integer, "expires_ms": integer, "asof_seq": integer, "explanation": string,
