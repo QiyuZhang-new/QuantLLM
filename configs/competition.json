@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "meter": "meter-v1",
+  "quote_ttl_ms": 120000,
+  "refresh_ms": 60000,
+  "accounts": {
+    "BUYER":    {"cash_u": 100000000, "lots": 0},
+    "SELLER_1": {"cash_u": 0, "lots": 45},
+    "SELLER_2": {"cash_u": 0, "lots": 60},
+    "LIGHT":    {"cash_u": 0, "lots": 36},
+    "MAKER":    {"cash_u": 3000000, "lots": 22},
+    "WHALE":    {"cash_u": 5000000, "lots": 0}
+  },
+  "light": {"daily_lots": 1, "safety_days": 1, "max_sell_lots": 4,
+            "discount_days": [3, 1], "price_percent": [90, 70, 40]},
+  "maker": {"target_base_lots": 20, "max_inventory_lots": 40, "decay_days": 3},
+  "sellers": {
+    "SELLER_1": {"price_percent": [94, 80, 55], "max_sell_lots": 3},
+    "SELLER_2": {"price_percent": [107, 95, 75], "max_sell_lots": 6}
+  },
+  "sweep": {"qty_lots": 2, "limit_ticks": 160},
+  "classroom": {
+    "light_lots": 7,
+    "forecast_days": 5,
+    "offers": [
+      {"model": "sim/A", "seller": "SELLER_1", "price_ticks": 70, "qty_lots": 1},
+      {"model": "sim/A", "seller": "SELLER_2", "price_ticks": 150, "qty_lots": 2},
+      {"model": "sim/B", "seller": "SELLER_2", "price_ticks": 100, "qty_lots": 2}
+    ]
+  }
+}

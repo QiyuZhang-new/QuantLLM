@@ -74,31 +74,67 @@
   <!-- Main Workspace -->
   <main class="workspace">
     <section class="page" id="page-live">
+      <div id="live-steps" class="hidden">
+        <span class="badge open" id="live-profile"></span>
+        <button class="btn btn-accent hidden" id="live-example">填入课堂示例 · 选择 A 和 B</button>
+        <span id="live-controls" class="hidden">
+          <span id="live-target"></span>
+          <button class="btn" data-action="RELEASE">释放闲置额度</button>
+          <button class="btn" data-action="SWEEP">大买家扫货</button>
+          <button class="btn" data-action="REQUOTE">做市商重新报价</button>
+        </span>
+        <div class="muted" id="live-action" aria-live="polite"></div>
+      </div>
       <div class="live-grid">
         <form id="live-form" class="panel" autocomplete="off">
-          <div class="panel-hdr">采购与推理 <span class="badge running">PAPER · BUYER</span></div>
-          <label>模型合约<select id="live-model" required></select></label>
+          <div class="panel-hdr">采购与推理 <span id="live-badge" class="badge running">PAPER · BUYER</span></div>
+          <div class="live-split">
+            <label>采购方式<select id="live-mode"><option value="single">指定模型</option><option value="compare">多模型比价</option></select></label>
+            <label>盘口与操作合约<select id="live-model" required></select></label>
+          </div>
           <div class="muted mono" id="live-contract"></div>
           <div class="live-info" id="live-market"></div>
-          <label>单轮消息<textarea id="live-prompt" required rows="6" spellcheck="false" placeholder="输入要发给该模型的内容"></textarea></label>
+          <div class="muted" id="live-supply"></div>
+          <div class="hidden" id="live-options">
+            <div class="live-split">
+              <label>任务类型<select id="live-kind"><option value="CODE">代码</option><option value="DOC">文档</option></select></label>
+              <label>排序<select id="live-ranking"><option value="CASH">新增支出最低</option><option value="PREFERENCE">按任务偏好</option></select></label>
+            </div>
+            <div class="muted">仅勾选本任务可互相替代的模型，最多 6 个。各模型独立持仓。</div>
+            <div id="live-candidates"></div>
+            <div class="muted hidden" id="live-premium-note">主观溢价为你愿意多付的虚拟 u。评分 = 新增支出 − 溢价，预算仍按原价检查。</div>
+          </div>
+          <label>单轮消息<textarea id="live-prompt" required rows="3" spellcheck="false" placeholder="输入要发给该模型的内容"></textarea></label>
           <div class="live-inputs">
             <label>预算 (虚拟 u)<input type="number" id="live-budget" min="1" value="100000" required></label>
             <label>最高价 (ticks/手)<input type="number" id="live-limit" min="1" max="100000" value="100" required></label>
             <label>输出上限 (tokens)<input type="number" id="live-cap" min="1" max="8192" value="64" required></label>
           </div>
           <label class="live-check"><input type="checkbox" id="live-buy" checked>缺额时自动限价买入，部分成交保留持仓</label>
-          <button class="btn btn-outline" type="submit" id="live-estimate">估算额度和采购成本</button>
+          <button class="btn btn-outline" type="submit" form="live-form" id="live-estimate">估算额度和采购成本</button>
           <div class="live-info" id="live-quote" aria-live="polite">按冷输入预留，1 手 = 1,000 IC，1 tick = 100 u/手</div>
-          <div class="live-warning">发送会消耗上游真实权益。采购使用虚拟资金，模型调用只核销 IC。请勿输入密钥。</div>
-          <button class="btn btn-primary" type="button" id="live-confirm" disabled>确认采购并调用一次</button>
-          <div role="alert" id="live-error"></div>
+          <div id="live-confirmation">
+            <div role="alert" id="live-error"></div>
+            <div class="live-warning" id="live-warning"></div>
+            <button class="btn btn-primary" type="button" id="live-confirm" disabled>确认采购并调用一次</button>
+          </div>
         </form>
         <div class="live-stack">
+          <div class="panel hidden" id="live-comparison">
+            <div class="panel-hdr" id="live-quote-header">为什么选它 <span class="badge open" id="live-snapshot"></span></div>
+            <strong id="live-why" aria-live="polite"></strong>
+            <div class="live-scroll"><table id="live-table">
+              <thead><tr><th>模型 / 卖一</th><th>可用 / 缺口 IC</th><th>逐档采购 · ticks × 手</th><th>均价 / 最差</th><th>支出 / 溢价</th><th>评分</th></tr></thead>
+              <tbody id="live-rows"></tbody>
+            </table></div>
+            <div id="live-detail" class="muted"></div>
+          </div>
           <div class="panel">
             <div class="panel-hdr">交割进度 <span class="badge" id="live-state">待提交</span></div>
             <label class="hidden" id="live-recent-label">近期任务<select id="live-recent"></select></label>
             <div id="live-job" class="mono muted"></div>
             <ol class="live-timeline" id="live-timeline"></ol>
+            <div id="live-history"></div>
             <div class="muted" id="live-fills"></div>
           </div>
           <div class="panel">
@@ -108,6 +144,7 @@
           <div class="panel">
             <div class="panel-hdr">结算明细 <span class="badge open">INTERNAL</span></div>
             <div class="live-info" id="live-bill">等待用量回执</div>
+            <div class="muted mono" id="live-receipt"></div>
             <div class="muted">每个未缓存输入计 1 IC，缓存输入计 0.1 IC，输出计 4 IC，合计向上取整。</div>
           </div>
           <div class="panel hidden" id="live-review">

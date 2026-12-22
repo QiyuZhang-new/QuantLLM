@@ -460,7 +460,7 @@ function renderTerminalPage() {
             <span>最新: <strong>${escapeHtml(last)}</strong></span>
             <span class="muted">REF: ${escapeHtml(ref)}</span>
           </div>
-          <div class="muted" style="font-size:11px;margin-top:2px;">模型: ${escapeHtml(inst.model)} · 质量 ${inst.quality_code_bps || 8000} bps</div>
+          <div class="muted" style="font-size:11px;margin-top:2px;">模型: ${escapeHtml(inst.model)}${state.runState?.live_enabled ? "" : " · 质量 " + (inst.quality_code_bps || 8000) + " bps"}</div>
         </div>
       `;
     }).join("");

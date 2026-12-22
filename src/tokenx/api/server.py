@@ -347,7 +347,7 @@ class TokenXRequestHandler(BaseHTTPRequestHandler):
             if is_replay or not target.live or not self.server.auth.can_view_account(sess, "BUYER"):
                 self._send_error_json(403, "FORBIDDEN", "PAPER buyer access required.")
             elif len(parts) == 2:
-                self._send_json(200, target.live.market())
+                self._send_json(200, target.live.market(operator=sess.role == "operator"))
             elif len(parts) == 4 and parts[2] == "calls":
                 self._send_json(200, target.live.status(parts[3], sess.actor_id))
             else:
@@ -700,8 +700,15 @@ class TokenXRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             if parts[2:] == ["estimate"]:
                 self._send_json(200, rt.live.estimate(body))
-            elif parts[2:] == ["calls"]:
-                result = rt.live.submit(body, sess.actor_id, idem)
+            elif parts[2:] == ["quotes"]:
+                self._send_json(200, rt.live.quotes.quote(body, sess.actor_id))
+            elif parts[2:] == ["actions"]:
+                if sess.role != "operator" or not rt.live.competition:
+                    self._send_error_json(403, "FORBIDDEN", "Competition operator required.")
+                    return
+                self._send_json(200, rt.live.competition.step(body, sess.actor_id, idem))
+            elif parts[2:] in (["calls"], ["confirm"]):
+                result = rt.live.submit(body, sess.actor_id, idem, comparison=parts[2] == "confirm")
                 self._send_json(202 if result["state"] == "DISPATCHED" else 200, result)
             elif len(parts) == 5 and parts[2] == "calls" and parts[4] == "reconcile":
                 if sess.role != "operator":
@@ -912,19 +919,26 @@ class TokenXServer:
         days_override: Optional[int] = None,
         live_provider=None,
         paper_run_id=None,
+        competition=None,
+        autonomous=False,
     ):
         self.host = host
         self.port = port
         self.run_manager = RunManager(storage_root=storage_root)
         default_acct = "DEMO" if initial_scenario == "classroom" else ("C" if initial_scenario in ("golden", "smoke_market") else "H00")
         self.auth = AuthManager(default_trader_account="BUYER" if live_provider else default_acct)
-        if live_provider:
-            if host != "127.0.0.1" or initial_scenario != "paper_live":
-                raise ValueError("PAPER requires local loopback and paper_live")
-            self.run_manager.open_paper(live_provider, paper_run_id)
-        elif initial_scenario:
-            self.run_manager.create_run(scenario=initial_scenario, seed=seed, days_override=days_override)
+        if live_provider and (host != "127.0.0.1" or initial_scenario != "paper_live"):
+            raise ValueError("PAPER requires local loopback and paper_live")
+        # Bind before opening the ledger so a port conflict cannot issue opening quotas.
         self.httpd = TokenXHTTPServer((host, port), TokenXRequestHandler, self.run_manager, self.auth)
+        try:
+            if live_provider:
+                self.run_manager.open_paper(live_provider, paper_run_id, competition, autonomous)
+            elif initial_scenario:
+                self.run_manager.create_run(scenario=initial_scenario, seed=seed, days_override=days_override)
+        except BaseException:
+            self.httpd.server_close()
+            raise
         self.actual_port = self.httpd.server_address[1]
         self._thread: Optional[threading.Thread] = None
 

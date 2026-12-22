@@ -103,6 +103,38 @@ def validate_live_request(body, confirm=False):
             "output_cap": _req_int(d, "output_cap", 1, 8192), "auto_buy": _req_bool(d, "auto_buy")}
 
 
+def validate_comparison(body, confirm=False):
+    d = _require_dict(body)
+    common_keys = {"prompt", "budget_u", "max_price_ticks", "output_cap", "auto_buy"}
+    allowed = common_keys | {"instrument_ids", "task_kind", "ranking", "premiums_u"}
+    if confirm:
+        allowed |= {"quote_id", "instrument_id", "max_cost_u", "confirm_live"}
+    if set(d) - allowed:
+        raise ValidationError("UNKNOWN_FIELDS", "不支持的比价参数。")
+    ids = d.get("instrument_ids")
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 6 or
+            any(not isinstance(i, str) or not ENTITY_ID_RE.fullmatch(i) for i in ids) or len(set(ids)) != len(ids)):
+        raise ValidationError("BAD_CANDIDATES", "请选择 1 至 6 个不同的模型。")
+    params = validate_live_request({**{k: d[k] for k in common_keys if k in d}, "instrument_id": ids[0]})
+    del params["instrument_id"]
+    task = _req_str(d, "task_kind")
+    ranking = _req_str(d, "ranking", default="CASH")
+    if task not in ("CODE", "DOC") or ranking not in ("CASH", "PREFERENCE"):
+        raise ValidationError("BAD_POLICY", "不支持的任务类型或排序方式。")
+    premiums = _require_dict(d.get("premiums_u", {}))
+    if set(premiums) - set(ids):
+        raise ValidationError("BAD_PREFERENCE", "只能为候选模型设置偏好。")
+    params.update(instrument_ids=sorted(ids), task_kind=task, ranking=ranking,
+                  premiums_u={i: _req_int(premiums, i, 0, default=0) for i in ids})
+    if confirm:
+        if d.get("confirm_live") is not True:
+            raise ValidationError("CONFIRM_REQUIRED", "请确认具体模型和金额。", status_code=403)
+        params.update(quote_id=_req_str(d, "quote_id", pattern=ENTITY_ID_RE),
+                      instrument_id=_req_str(d, "instrument_id", pattern=ENTITY_ID_RE),
+                      max_cost_u=_req_int(d, "max_cost_u", 0))
+    return params
+
+
 def validate_reconciliation(body):
     d = _require_dict(body)
     _reject_unknown(d, {"used_ic", "confirmed"})
@@ -313,6 +345,33 @@ def validate_shock_request(body: Any) -> Dict[str, Any]:
 
 def build_openapi_spec() -> Dict[str, Any]:
     """Export OpenAPI 3.1 contract matching §10.2 and §10.3."""
+    string = {"type": "string"}
+    integer = {"type": "integer"}
+    maybe_amount = {"type": ["integer", "null"]}
+    fields = {
+        "prompt": {"type": "string", "writeOnly": True, "description": "1–32768 bytes UTF-8"},
+        "instrument_ids": {"type": "array", "items": string, "minItems": 1, "maxItems": 6, "uniqueItems": True},
+        "budget_u": {"type": "integer", "minimum": 1, "maximum": MAX_SAFE_INT},
+        "max_price_ticks": {"type": "integer", "minimum": 1, "maximum": 100000},
+        "output_cap": {"type": "integer", "minimum": 1, "maximum": 8192},
+        "task_kind": {"enum": ["CODE", "DOC"]},
+        "auto_buy": {"type": "boolean", "default": False},
+        "ranking": {"enum": ["CASH", "PREFERENCE"], "default": "CASH"},
+        "premiums_u": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    }
+    required = ["prompt", "instrument_ids", "budget_u", "max_price_ticks", "output_cap", "task_kind"]
+    confirmation = {"quote_id": string, "instrument_id": string, "confirm_live": {"const": True},
+                    "max_cost_u": {"type": "integer", "minimum": 0}}
+
+    def content(name):
+        return {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/" + name}}}}
+
+    def live_post(summary, schema, responses):
+        return {"post": {"summary": summary, "parameters": [
+            {"in": "path", "name": "run_id", "required": True, "schema": string},
+            {"in": "header", "name": "Idempotency-Key", "required": True, "schema": string}],
+            "requestBody": {"required": True, **content(schema)}, "responses": responses}}
+
     return {
         "openapi": "3.1.0",
         "info": {
@@ -346,6 +405,14 @@ def build_openapi_spec() -> Dict[str, Any]:
             "/runs/{run_id}/indices": {"get": {"summary": "TPI fixed-workload cost indices", "responses": {"200": {"description": "Indices"}}}},
             "/runs/{run_id}/live": {"get": {"summary": "PAPER model contracts and buyer inventory", "responses": {"200": {"description": "Market"}}}},
             "/runs/{run_id}/live/estimate": {"post": {"summary": "Preview IC and protected IOC costs", "responses": {"200": {"description": "Estimate"}}}},
+            "/runs/{run_id}/live/quotes": live_post("Compare eligible models without trading or dispatching",
+                "QuoteRequest", {"200": {"description": "One consistent book snapshot", **content("ModelQuote")}}),
+            "/runs/{run_id}/live/confirm": live_post("Confirm the recommended model and maximum spend",
+                "QuoteConfirmation", {"200": {"description": "Existing task or blocked purchase"},
+                                      "202": {"description": "Submitted to the delivery worker"},
+                                      "409": {"description": "REQUOTE_REQUIRED with details.reason and details.quote (ModelQuote), or IDEMPOTENCY_CONFLICT"}}),
+            "/runs/{run_id}/live/actions": live_post("Operator-only bounded trading step", "MarketAction",
+                {"200": {"description": "Trading decisions with balances and order IDs"}}),
             "/runs/{run_id}/live/calls": {"post": {"summary": "Confirm one real delivery with Idempotency-Key", "responses": {"202": {"description": "Submitted"}, "200": {"description": "Existing task or blocked purchase"}}}},
             "/runs/{run_id}/live/calls/{task_id}": {"get": {"summary": "Private answer and settlement", "responses": {"200": {"description": "Delivery"}}}},
             "/runs/{run_id}/live/calls/{task_id}/reconcile": {"post": {"summary": "Operator reconciliation of verified IC", "responses": {"200": {"description": "Resolved"}}}},
@@ -374,6 +441,26 @@ def build_openapi_spec() -> Dict[str, Any]:
         },
         "components": {
             "schemas": {
+                "QuoteRequest": {"type": "object", "properties": fields, "required": required,
+                                 "additionalProperties": False},
+                "QuoteConfirmation": {"type": "object", "properties": {**fields, **confirmation},
+                                      "required": required + list(confirmation), "additionalProperties": False},
+                "MarketAction": {"type": "object", "required": ["action", "instrument_id"],
+                                 "additionalProperties": False, "properties": {
+                                     "instrument_id": string, "action": {"enum": ["RELEASE", "SWEEP", "REQUOTE"]}}},
+                "ModelQuote": {"type": "object", "properties": {
+                    "quote_id": string, "run_id": string, "account_id": string, "meter": string,
+                    "quoted_ms": integer, "expires_ms": integer, "asof_seq": integer, "explanation": string,
+                    "recommended_id": {"type": ["string", "null"]}, "max_cost_u": maybe_amount,
+                    "difference_u": {**maybe_amount, "description": "Runner-up spend minus recommended spend"},
+                    "candidates": {"type": "array", "items": {"type": "object", "properties": {
+                        "model": string, "instrument_id": string, "reason": {"type": ["string", "null"]},
+                        "required_ic": integer, "free_ic": integer, "missing_ic": integer,
+                        "estimated_cost_u": maybe_amount, "premium_u": integer, "score_u": maybe_amount,
+                        "difference_u": integer, "buy_lots": integer, "executable_lots": integer,
+                        "average_ticks": {"type": ["object", "null"], "properties": {"sum_ticks": integer, "lots": integer}},
+                        "worst_ticks": maybe_amount, "orders": {"type": "array", "items": {"type": "object",
+                            "properties": {"price_ticks": integer, "qty_lots": integer, "instrument_id": string}}}}}}}},
                 "PlaceOrderRequest": {
                     "type": "object",
                     "required": ["client_order_id", "instrument_id", "side", "type", "tif", "price_ticks", "qty_lots"],

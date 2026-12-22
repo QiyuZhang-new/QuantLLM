@@ -108,6 +108,16 @@ def build_scenario_plan(cfg: ResolvedConfig, days_override: Optional[int] = None
 
     if scen == "paper_live":
         plan["default_demo_account"] = "BUYER"
+        if "competition" in cfg.raw:
+            for account, assets in cfg.raw["competition"]["accounts"].items():
+                for index, inst in enumerate(cfg.instruments):
+                    if index == 0 or assets["lots"]:
+                        plan["endowments"].append({
+                            "account_id": account, "role": "trader", "instrument_id": inst.id,
+                            "cash_u": assets["cash_u"] if index == 0 else 0,
+                            "qty_ic": assets["lots"] * cfg.lot_ic,
+                        })
+            return plan
         plan["endowments"] = [
             {"account_id": "BUYER", "role": "trader", "cash_u": 100_000_000,
              "instrument_id": cfg.instruments[0].id, "qty_ic": 0}

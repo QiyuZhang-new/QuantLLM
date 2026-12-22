@@ -182,6 +182,8 @@ def normalize_usage(usage):
 class OpenAICompatibleProvider(Provider):
     """Trusted server configuration only. Exactly one non-streaming POST per dispatch."""
 
+    simulated = False
+
     def __init__(self, enabled=False, base_url=None, allowed_models=None, *, api_key=None,
                  model_id=None, mode="SIM", timeout=60, ssh_host=None):
         self.enabled = enabled is True
@@ -211,9 +213,10 @@ class OpenAICompatibleProvider(Provider):
             raise ProviderDisabledError("INVALID_SSH_CONFIGURATION")
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls, allowed_models=None):
         return cls(enabled=True, mode="PAPER", base_url=os.getenv("TOKENX_BASE_URL"),
-                   api_key=os.getenv("TOKENX_API_KEY"), model_id=os.getenv("TOKENX_MODEL_ID"),
+                   allowed_models=allowed_models,
+                   api_key=os.getenv("TOKENX_API_KEY"), model_id=None if allowed_models else os.getenv("TOKENX_MODEL_ID"),
                    timeout=os.getenv("TOKENX_TIMEOUT", "60"), ssh_host=os.getenv("TOKENX_SSH_HOST"))
 
     def _check(self, model=None):
@@ -271,6 +274,14 @@ class OpenAICompatibleProvider(Provider):
             raise ProviderDisabledError("INTERNAL_REQUIRED")
         data = self._request({"model": ep.model, "stream": False, "max_tokens": request["output_cap"],
                               "messages": [{"role": "user", "content": request["prompt"]}]})
+        result = self._receipt(data, reservation_id)
+        xid = data.get("gateway_request_id")
+        if isinstance(xid, str) and re.fullmatch(r"xid-[0-9a-f]{20}", xid):
+            result["gateway_request_id"] = xid
+        return result
+
+    @staticmethod
+    def _receipt(data, reservation_id):
         error = data.get("error")
         if error:
             return {"ok": False, "reason": error,

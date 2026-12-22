@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from uuid import uuid4
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -30,13 +31,17 @@ class RunManager:
         self._replay_counter = 0
         self._run_counter = 0
 
-    def open_paper(self, provider, run_id=None):
+    def open_paper(self, provider, run_id=None, competition=None, autonomous=False):
         """Only the explicit local launcher can inject a live provider."""
         with self._lock:
             if self.active_run:
                 raise RunBusyError("Run already active")
-            cfg = paper_config(provider.discover())
-            run_id = validate_run_id(run_id or "paper-" + cfg.start[:7].replace("-", ""))
+            if (competition == "market-demo") != provider.simulated:
+                raise ValueError("模拟与真实网关不可互换")
+            cfg = paper_config(provider.discover(), competition)
+            default_id = ("market-demo-" + uuid4().hex if provider.simulated else
+                          (competition or "paper") + "-" + cfg.start[:7].replace("-", ""))
+            run_id = validate_run_id(run_id or default_id)
             directory = self.storage_root / run_id
             manifest_path = directory / "manifest.json"
             if manifest_path.exists():
@@ -44,11 +49,16 @@ class RunManager:
                 if (manifest["mode"], manifest["scenario"], manifest["run_id"]) != ("PAPER", "paper_live", run_id):
                     raise ValueError("Not a PAPER run")
                 cfg = load_config(override_dict=manifest["config"])
+                if cfg.raw.get("competition", {}).get("profile") != competition:
+                    raise ValueError("运行配置不匹配，请使用独立的市场运行 ID")
+                if competition and manifest.get("meter_version") != cfg.raw["competition"]["meter"]:
+                    raise ValueError("计量版本不匹配")
                 if manifest["config_digest"] != cfg.digest:
                     raise ValueError("Configuration digest mismatch")
                 if not (directory / "journal.sqlite").is_file():
                     raise ValueError("PAPER journal missing")
-            self.active_run = RunRuntime(run_id, cfg, directory, mode="PAPER", live_provider=provider)
+            self.active_run = RunRuntime(run_id, cfg, directory, mode="PAPER", live_provider=provider,
+                                         autonomous=autonomous)
             return self.active_run
 
     def create_run(

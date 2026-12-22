@@ -26,9 +26,12 @@ def mm_quote(
     free_lots: int,
     cash_free_u: int,
     tick_size_u: int = 100,
+    target_base_lots: int = 20,
+    max_inventory_lots: int = 40,
+    decay_days: int = 3,
 ) -> Tuple[int, int, int, int]:
     """Exact §8.4 expiry-aware inventory market maker quote rule."""
-    target = 20 * min(max(0, rem_ms), 3 * DAY_MS) // (3 * DAY_MS)
+    target = target_base_lots * min(max(0, rem_ms), decay_days * DAY_MS) // (decay_days * DAY_MS)
     center = ref * 9 // 10 if mid is None else (3 * mid + ref) // 4
     skew = max(-10, min(20, q - target))
     fair = max(1, center - skew * max(1, ref // 200))
@@ -37,7 +40,7 @@ def mm_quote(
     ask = max(1, min(fair + half, ref - 1))
     buy = 0
     if bid > 0 and bid < ask and rem_ms > HOUR_MS:
-        buy = max(0, min(2, 40 - q, cash_free_u // (bid * tick_size_u)))
+        buy = max(0, min(2, max_inventory_lots - q, cash_free_u // (bid * tick_size_u)))
     sell = min(2 if rem_ms > HOUR_MS else 6, max(0, free_lots))
     return bid, buy, ask, sell
 
@@ -97,8 +100,11 @@ class MarketMakerStrategy:
         best_ask = view.asks[0].price_ticks if view.asks else None
         mid = ((best_bid + best_ask) // 2) if (best_bid is not None and best_ask is not None) else None
 
-        bid, buy, ask, sell = mm_quote(q, rem_ms, ref, mid, free_lots, view.cash_free_u, view.tick_size_u)
-        target = 20 * min(rem_ms, 3 * DAY_MS) // (3 * DAY_MS)
+        days = self.params.get("decay_days", 3)
+        base = self.params.get("target_base_lots", 20)
+        bid, buy, ask, sell = mm_quote(q, rem_ms, ref, mid, free_lots, view.cash_free_u, view.tick_size_u,
+                                       base, self.params.get("max_inventory_lots", 40), days)
+        target = base * min(rem_ms, days * DAY_MS) // (days * DAY_MS)
         self.last_target_lots = target
         self.last_fair_ticks = (bid + ask) // 2 if bid > 0 else ask
 
@@ -177,7 +183,8 @@ class MarketMakerStrategy:
 class ConsumerStrategy:
     """L / H / B / S inventory & procurement strategies with EWMA demand forecasting (§8.3)."""
 
-    def __init__(self, account_id: str, kind: str, instrument_id: str, daily_mean_tasks: int):
+    def __init__(self, account_id: str, kind: str, instrument_id: str, daily_mean_tasks: int, params=None):
+        self.params = params or {}
         self.strategy_id = f"{kind.lower()}:{account_id}"
         self.account_id = account_id
         self.kind = kind  # L, H, B, S
@@ -194,6 +201,15 @@ class ConsumerStrategy:
         """§8.3 exact integer EWMA: d = (3*d + yesterday_demand_ic + 2) // 4."""
         self.forecast_daily_ic = (3 * self.forecast_daily_ic + self.today_demand_ic + 2) // 4
         self.today_demand_ic = 0
+
+    def light_forecast(self, view: View) -> Dict[str, int]:
+        """The same surplus estimate drives both the operator view and sell intents."""
+        rem = max(0, view.expiry_ms - view.ts_ms)
+        safety = self.forecast_daily_ic * self.params.get("safety_days", 1) if rem > DAY_MS else 0
+        demand = max(1, ceil_div(rem, DAY_MS)) * self.forecast_daily_ic + self.unsecured_arrived_ic
+        keep = min(demand + safety, compute_consumable_cap_ic(view.free_ic, view.r_ic_per_min, rem))
+        return {"forecast_ic": demand, "safety_ic": safety, "keep_ic": keep,
+                "surplus_ic": max(0, view.free_ic - keep)}
 
     def dump_state(self) -> Dict[str, Any]:
         return {
@@ -219,22 +235,14 @@ class ConsumerStrategy:
         intents: List[Intent] = []
 
         if self.kind == "L":
-            # Light developer: reserve remaining predicted demand + 1-day safety (0 on last day), sell surplus up to 4 lots!
-            safety_ic = self.forecast_daily_ic if rem_ms > DAY_MS else 0
-            predicted_need = rem_days_ceil * self.forecast_daily_ic + safety_ic + self.unsecured_arrived_ic
-            usable_cap = compute_consumable_cap_ic(view.free_ic, view.r_ic_per_min, rem_ms)
-            keep_ic = min(predicted_need, usable_cap)
-            surplus_ic = max(0, view.free_ic - keep_ic)
-            sell_lots = min(4, surplus_ic // view.lot_ic)
+            forecast = self.light_forecast(view)
+            sell_lots = min(self.params.get("max_sell_lots", 4), forecast["surplus_ic"] // view.lot_ic)
             if sell_lots <= 0:
                 return []
 
-            if rem_ms > 3 * DAY_MS:
-                pct = 90
-            elif rem_ms > DAY_MS:
-                pct = 70
-            else:
-                pct = 40
+            early, late = self.params.get("discount_days", (3, 1))
+            prices = self.params.get("price_percent", (90, 70, 40))
+            pct = prices[0] if rem_ms > early * DAY_MS else prices[1] if rem_ms > late * DAY_MS else prices[2]
             ask_px = max(1, ceil_div(ref * pct, 100))
             tif = "BATCH" if view.phase == "FBA" else "GTC"
             if view.open_orders and event.get("phase_step") != "POST_CANCEL":
@@ -251,7 +259,7 @@ class ConsumerStrategy:
                 price_ticks=ask_px,
                 qty_lots=sell_lots,
                 tif=tif,
-                features={"surplus_ic": surplus_ic, "keep_ic": keep_ic, "pct_ref": pct},
+                features={**forecast, "pct_ref": pct},
             ))
             return intents
 

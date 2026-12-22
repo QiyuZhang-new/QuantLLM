@@ -1,4 +1,5 @@
 """Single HTTP exchange. Also runs standalone on the gateway host over SSH stdin."""
+import hashlib
 import http.client
 import json
 import socket
@@ -31,6 +32,7 @@ def exchange(body, timeout, base_url=LOCAL, key=None):
     cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     conn = cls(url.hostname, url.port, timeout=timeout)
     timer = None
+    trace = {}
     deadline = time.monotonic() + timeout
     try:
         conn.connect()
@@ -46,17 +48,21 @@ def exchange(body, timeout, base_url=LOCAL, key=None):
                      body=None if body is None else json.dumps(body).encode(),
                      headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
         response = conn.getresponse()
+        xid = response.getheader("X-Request-ID")
+        if body is not None and xid:
+            # Never persist an upstream-controlled header verbatim.
+            trace["gateway_request_id"] = "xid-" + hashlib.sha256(xid.encode()).hexdigest()[:20]
         if response.status != 200:
             # Never follow redirects or forward upstream error bodies.
-            return {"error": "HTTP_%d" % response.status}
+            return {"error": "HTTP_%d" % response.status, **trace}
         raw = response.read(LIMIT + 1)
         if time.monotonic() >= deadline:
-            return {"error": "TIMEOUT"}
+            return {"error": "TIMEOUT", **trace}
         if len(raw) > LIMIT:
-            return {"error": "RESPONSE_TOO_LARGE"}
+            return {"error": "RESPONSE_TOO_LARGE", **trace}
         data = json.loads(raw)
         if not isinstance(data, dict) or "error" in data:
-            return {"error": "INVALID_RESPONSE"}
+            return {"error": "INVALID_RESPONSE", **trace}
         if body is None:
             result = {"ids": [m.get("id") for m in data.get("data", []) if isinstance(m, dict)]}
         else:
@@ -67,13 +73,13 @@ def exchange(body, timeout, base_url=LOCAL, key=None):
         serialized.encode("utf-8")
         if key in serialized:
             return {"error": "UNSAFE_RESPONSE"}
-        return result
+        return {**result, **trace}
     except (TimeoutError, socket.timeout):
-        return {"error": "TIMEOUT"}
+        return {"error": "TIMEOUT", **trace}
     except (OSError, http.client.HTTPException):
-        return {"error": "NETWORK_ERROR"}
+        return {"error": "NETWORK_ERROR", **trace}
     except (KeyError, IndexError, TypeError, ValueError, RecursionError):
-        return {"error": "INVALID_RESPONSE"}
+        return {"error": "INVALID_RESPONSE", **trace}
     finally:
         if timer:
             timer.cancel()

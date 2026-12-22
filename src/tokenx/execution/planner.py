@@ -235,7 +235,13 @@ class TaskExecutionManager:
         elif lots and not auto_buy:
             reason = "INSUFFICIENT_IC"
         elif filled < lots:
-            reason = "PRICE_LIMIT" if len(asks) < len(book["asks"]) else "INSUFFICIENT_DEPTH"
+            stop = book.get("self_trade_ticks")
+            if stop is not None and stop <= max_price_ticks:
+                reason = "SELF_TRADE"
+            elif stop is not None or len(asks) < len(book["asks"]):
+                reason = "PRICE_LIMIT"
+            else:
+                reason = "INSUFFICIENT_DEPTH"
         elif cost > min(budget_u, balances["cash_free_u"]):
             reason = "BUDGET_OR_CASH_EXCEEDED"
         orders = []
@@ -248,6 +254,8 @@ class TaskExecutionManager:
                            "price_ticks": level["price_ticks"], "qty_lots": qty})
             remaining -= qty
         return {"instrument_id": iid, "input_upper": estimate.input_upper, "output_cap": estimate.output_cap,
+                "missing_ic": max(0, need - free),
+                "average_ticks": {"sum_ticks": cost // self.tick_size_u, "lots": filled} if filled else None,
                 "required_ic": need, "free_ic": free, "buy_lots": lots, "executable_lots": filled,
                 "estimated_cost_u": cost if filled == lots else None, "worst_ticks": worst,
                 "orders": orders, "reason": reason}

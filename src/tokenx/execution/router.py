@@ -75,6 +75,22 @@ class SmartRouter:
             return False
         return (ts_ms - last_ts) <= ttl_ms
 
+    @staticmethod
+    def executable_asks(orders, iid, account_id):
+        """FIFO prefix only. CANCEL_AGGRESSOR also blocks later sellers at the same price."""
+        resting = sorted((o for o in orders if o["instrument_id"] == iid and o["side"] == "SELL"
+                          and o["leaves_lots"] and o["status"] in ("OPEN", "PARTIALLY_FILLED")),
+                         key=lambda o: (o["price_ticks"], o["accepted_seq"]))
+        levels = []
+        for order in resting:
+            price = order["price_ticks"]
+            if order["account_id"] == account_id:
+                return levels, price
+            if not levels or levels[-1]["price_ticks"] != price:
+                levels.append({"price_ticks": price, "qty_lots": 0})
+            levels[-1]["qty_lots"] += order["leaves_lots"]
+        return levels, None
+
     def sweep_ask_cost(self, asks: List[Dict[str, int]], wanted_lots: int) -> Tuple[int, int, Optional[int]]:
         """Sweep executable ask book across 10+ levels; returns (filled_lots, total_cost_u, worst_px_ticks)."""
         rem = wanted_lots

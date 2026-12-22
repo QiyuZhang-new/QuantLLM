@@ -55,6 +55,7 @@ class RunRuntime:
         days_override: Optional[int] = None,
         skip_init: bool = False,
         live_provider: Optional[OpenAICompatibleProvider] = None,
+        autonomous: bool = False,
     ):
         self.run_id = run_id
         self.cfg = cfg
@@ -66,7 +67,8 @@ class RunRuntime:
         if cfg.scenario == "paper_live" or live_provider is not None:
             if (mode != "PAPER" or cfg.scenario != "paper_live" or not cfg.sources.get("live_enabled")
                     or not live_provider or not live_provider.enabled or live_provider.mode != "PAPER"
-                    or cfg.market_mode != "CLOB_ONLY"):
+                    or cfg.market_mode != "CLOB_ONLY"
+                    or (cfg.raw.get("competition", {}).get("profile") == "market-demo") != live_provider.simulated):
                 raise ProviderDisabledError("LIVE_DISABLED")
             self.run_dir.mkdir(parents=True, exist_ok=True)
             self._writer_file = (self.run_dir / "writer.lock").open("a")
@@ -139,7 +141,7 @@ class RunRuntime:
         self._start_wall = time.monotonic()
 
         if live_provider:
-            self.live = LiveExecution(self, live_provider)
+            self.live = LiveExecution(self, live_provider, autonomous)
             self.speed = 1
             existing = self.journal.get_run(run_id)
             if existing and existing["manifest"]["config_digest"] != cfg.digest:
@@ -1741,6 +1743,8 @@ class RunRuntime:
             if self.live:
                 with self._lock:
                     self.sync_paper_clock()
+                    if self.live.competition:
+                        self.live.competition.tick()
                 self._wake_event.wait(timeout=0.25)
                 self._wake_event.clear()
                 continue
@@ -1798,6 +1802,8 @@ class RunRuntime:
                 "events_per_sec": round(self._events_processed / elapsed, 1),
                 "default_demo_account": self.plan.get("default_demo_account"),
                 "live_enabled": self.live is not None and not self.stopped,
+                "market_profile": self.cfg.raw.get("competition", {}).get("profile"),
+                "simulated_gateway": bool(self.live and self.live.provider.simulated),
                 "quote_source": self.cfg.sources.get("quote", "fixture"),
                 "inference_source": self.cfg.sources.get("inference", "mock"),
             }

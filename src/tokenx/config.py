@@ -33,6 +33,7 @@ ALLOWED_TOP_KEYS = {
     "rate",
     "instruments",
     "sources",
+    "competition",
     "storage",
 }
 
@@ -347,7 +348,7 @@ def load_contracts_catalog(path: Optional[Path] = None) -> Dict[str, Any]:
     return data
 
 
-def paper_config(models: List[str]) -> ResolvedConfig:
+def paper_config(models: List[str], competition=None) -> ResolvedConfig:
     now = datetime.now(ZoneInfo("Asia/Shanghai"))
     start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     expiry = (start + timedelta(days=32)).replace(day=1)
@@ -356,10 +357,23 @@ def paper_config(models: List[str]) -> ResolvedConfig:
          "model": model, "ref_ticks": 100}
         for model in models
     ]
+    extra = {}
+    if competition:
+        if competition not in ("market-demo", "paper-market") or not 1 <= len(models) <= 4:
+            raise ConfigError("竞争市场只允许 1 至 4 个授权模型")
+        spec = json.loads((CONFIGS_DIR / "competition.json").read_text(encoding="utf-8"))
+        spec["profile"] = competition
+        if competition == "market-demo":
+            spec["accounts"]["LIGHT"]["lots"] = spec["classroom"]["light_lots"]
+        else:
+            del spec["classroom"]
+        extra["competition"] = spec
     return load_config("paper_live", override_dict={
+        **extra,
         "start": start.isoformat(), "expiry": expiry.isoformat(), "instruments": instruments,
         "risk": {"max_open_orders_per_account": max(64, len(models) + 16)},
-        "sources": {"live_enabled": True, "inference": "openai-compatible", "quote": "paper"},
+        "sources": {"live_enabled": True, "quote": "paper",
+                    "inference": "模拟网关" if competition == "market-demo" else "openai-compatible"},
     })
 
 
@@ -398,6 +412,17 @@ def load_config(
     _check_keys(merged["rate"], ALLOWED_RATE_KEYS, "rate")
     _check_keys(merged["sources"], ALLOWED_SOURCES_KEYS, "sources")
     _check_keys(merged["storage"], ALLOWED_STORAGE_KEYS, "storage")
+
+    if "competition" in merged:
+        spec = merged["competition"]
+        if (merged["scenario"] != "paper_live" or spec.get("version") != 1
+                or spec.get("meter") != "meter-v1" or (merged["lot_ic"], merged["tick_size_u"]) != (1000, 100)):
+            raise ConfigError("Unsupported competition scenario, version or metering rules")
+        profile = spec.get("profile")
+        if profile not in ("market-demo", "paper-market") or (profile == "market-demo") != ("classroom" in spec):
+            raise ConfigError("Classroom order presets require market-demo")
+        if spec["quote_ttl_ms"] <= 0 or spec["refresh_ms"] <= 0 or spec["maker"]["decay_days"] <= 0:
+            raise ConfigError("Competition time intervals must be positive")
 
     if merged["schema_version"] != 1:
         raise ConfigError(f"Unsupported schema_version: {merged['schema_version']}")

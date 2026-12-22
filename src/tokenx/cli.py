@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from tokenx.api.server import TokenXServer
 from tokenx.adapters import gateway
+from tokenx.adapters.classroom import classroom_gateway
 from tokenx.adapters.provider import OpenAICompatibleProvider, PREFERRED, ProviderDisabledError
 from tokenx.runtime.service import RunManager
 from tokenx.config import ROOT_DIR, load_config
@@ -157,8 +158,25 @@ def cmd_live_smoke(args):
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    storage = Path(args.storage_dir) if args.storage_dir else _default_storage()
-    paper = args.cmd == "paper"
+    if args.cmd == "market-demo":
+        with classroom_gateway() as (provider, _):
+            return _serve(args, provider)
+    if args.cmd == "paper-market":
+        models = os.getenv("TOKENX_MARKET_MODELS") or os.getenv("TOKENX_MODEL_ID", "")
+        allowed = {m.strip() for m in models.split(",") if m.strip()}
+        if not 1 <= len(allowed) <= 4:
+            raise ProviderDisabledError("请以 TOKENX_MARKET_MODELS 明确指定 1 至 4 个授权模型")
+        return _serve(args, OpenAICompatibleProvider.from_env(allowed_models=allowed))
+    return _serve(args, OpenAICompatibleProvider.from_env() if args.cmd == "paper" else None)
+
+
+def _serve(args, provider):
+    competition = args.cmd if args.cmd in ("market-demo", "paper-market") else None
+    storage = ROOT_DIR / "var" / competition if competition else _default_storage()
+    if args.storage_dir:
+        storage = Path(args.storage_dir)
+    paper = provider is not None
+    simulated = paper and provider.simulated
     srv = TokenXServer(
         host=args.host,
         port=args.port,
@@ -166,8 +184,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
         initial_scenario=args.scenario,
         seed=args.seed,
         days_override=args.days,
-        live_provider=OpenAICompatibleProvider.from_env() if paper else None,
-        paper_run_id=os.getenv("TOKENX_PAPER_RUN") if paper else None,
+        live_provider=provider,
+        paper_run_id=args.run_id if competition else (os.getenv("TOKENX_PAPER_RUN") if paper else None),
+        competition=competition, autonomous=getattr(args, "autonomous", False),
     )
     rt = srv.run_manager.active_run
     op_cred = srv.auth.get_credential_by_role("operator")
@@ -175,12 +194,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
     ob_cred = srv.auth.get_credential_by_role("observer")
 
     print("=" * 72)
-    print("TokenX PAPER · 真实推理，虚拟资金" if paper else "TokenX Trading System Demo (Offline P0 Sandbox)")
+    print("TokenX · 课堂竞争市场 · 本地模拟网关" if simulated else
+          "TokenX PAPER · 真实推理，虚拟资金" if paper else "TokenX Trading System Demo (Offline P0 Sandbox)")
     print("=" * 72)
-    print(f"URL:            http://{args.host}:{srv.actual_port}/")
+    print(f"URL:            http://{args.host}:{srv.actual_port}/" + ("?page=live" if competition else ""))
     print(f"Active Run ID:  {rt.run_id if rt else 'none'}")
     print(f"Scenario:       {args.scenario} (seed={args.seed}, paused={rt.paused if rt else None})")
-    if paper:
+    if simulated:
+        print("仅本地假网关。用 operator 登录演示策略步骤。")
+    elif paper:
         print("真实调用需逐次确认，可能消耗上游额度。")
     else:
         print("Data Mode:      OFFLINE (quotes=fixture, inference=mock, live_enabled=false)")
@@ -252,6 +274,13 @@ def main(argv=None) -> int:
     paper.add_argument("--port", type=int, default=8000)
     paper.add_argument("--storage-dir", default=None)
     paper.set_defaults(func=cmd_serve, host="127.0.0.1", scenario="paper_live", seed=42, days=None)
+    for name in ("market-demo", "paper-market"):
+        market = sub.add_parser(name)
+        market.add_argument("--port", type=int, default=8010 if name == "market-demo" else 8011)
+        market.add_argument("--run-id")
+        market.add_argument("--storage-dir")
+        market.add_argument("--autonomous", action="store_true")
+        market.set_defaults(func=cmd_serve, host="127.0.0.1", scenario="paper_live", seed=42, days=None)
     sub.add_parser("doctor", help="Authenticated model discovery only").set_defaults(func=cmd_doctor)
     sub.add_parser("live-smoke", help="One confirmed local Qoder generation").set_defaults(func=cmd_live_smoke)
 

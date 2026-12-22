@@ -207,6 +207,133 @@
         }
       }
     },
+    "/runs/{run_id}/live/quotes": {
+      "post": {
+        "summary": "Compare eligible models without trading or dispatching",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One consistent book snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelQuote"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/live/confirm": {
+      "post": {
+        "summary": "Confirm the recommended model and maximum spend",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing task or blocked purchase"
+          },
+          "202": {
+            "description": "Submitted to the delivery worker"
+          },
+          "409": {
+            "description": "REQUOTE_REQUIRED with details.reason and details.quote (ModelQuote), or IDEMPOTENCY_CONFLICT"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/live/actions": {
+      "post": {
+        "summary": "Operator-only bounded trading step",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketAction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Trading decisions with balances and order IDs"
+          }
+        }
+      }
+    },
     "/runs/{run_id}/live/calls": {
       "post": {
         "summary": "Confirm one real delivery with Idempotency-Key",
@@ -419,6 +546,315 @@
   },
   "components": {
     "schemas": {
+      "QuoteRequest": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "1–32768 bytes UTF-8"
+          },
+          "instrument_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "budget_u": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "max_price_ticks": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "output_cap": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "task_kind": {
+            "enum": [
+              "CODE",
+              "DOC"
+            ]
+          },
+          "auto_buy": {
+            "type": "boolean",
+            "default": false
+          },
+          "ranking": {
+            "enum": [
+              "CASH",
+              "PREFERENCE"
+            ],
+            "default": "CASH"
+          },
+          "premiums_u": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "required": [
+          "prompt",
+          "instrument_ids",
+          "budget_u",
+          "max_price_ticks",
+          "output_cap",
+          "task_kind"
+        ],
+        "additionalProperties": false
+      },
+      "QuoteConfirmation": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "1–32768 bytes UTF-8"
+          },
+          "instrument_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "budget_u": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "max_price_ticks": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "output_cap": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "task_kind": {
+            "enum": [
+              "CODE",
+              "DOC"
+            ]
+          },
+          "auto_buy": {
+            "type": "boolean",
+            "default": false
+          },
+          "ranking": {
+            "enum": [
+              "CASH",
+              "PREFERENCE"
+            ],
+            "default": "CASH"
+          },
+          "premiums_u": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "quote_id": {
+            "type": "string"
+          },
+          "instrument_id": {
+            "type": "string"
+          },
+          "confirm_live": {
+            "const": true
+          },
+          "max_cost_u": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "prompt",
+          "instrument_ids",
+          "budget_u",
+          "max_price_ticks",
+          "output_cap",
+          "task_kind",
+          "quote_id",
+          "instrument_id",
+          "confirm_live",
+          "max_cost_u"
+        ],
+        "additionalProperties": false
+      },
+      "MarketAction": {
+        "type": "object",
+        "required": [
+          "action",
+          "instrument_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "instrument_id": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "RELEASE",
+              "SWEEP",
+              "REQUOTE"
+            ]
+          }
+        }
+      },
+      "ModelQuote": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "meter": {
+            "type": "string"
+          },
+          "quoted_ms": {
+            "type": "integer"
+          },
+          "expires_ms": {
+            "type": "integer"
+          },
+          "asof_seq": {
+            "type": "integer"
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "recommended_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_cost_u": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "difference_u": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Runner-up spend minus recommended spend"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string"
+                },
+                "instrument_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "required_ic": {
+                  "type": "integer"
+                },
+                "free_ic": {
+                  "type": "integer"
+                },
+                "missing_ic": {
+                  "type": "integer"
+                },
+                "estimated_cost_u": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "premium_u": {
+                  "type": "integer"
+                },
+                "score_u": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "difference_u": {
+                  "type": "integer"
+                },
+                "buy_lots": {
+                  "type": "integer"
+                },
+                "executable_lots": {
+                  "type": "integer"
+                },
+                "average_ticks": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "sum_ticks": {
+                      "type": "integer"
+                    },
+                    "lots": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "worst_ticks": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "orders": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "price_ticks": {
+                        "type": "integer"
+                      },
+                      "qty_lots": {
+                        "type": "integer"
+                      },
+                      "instrument_id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "PlaceOrderRequest": {
         "type": "object",
         "required": [

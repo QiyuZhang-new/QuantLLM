@@ -108,6 +108,27 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; colo
 .live-grid { display:grid; gap:12px; grid-template-columns:minmax(340px, 2fr) minmax(0, 3fr); align-items:start; }
 .live-grid .panel { min-width:0; padding:16px; gap:12px; overflow-wrap:anywhere; }
 .live-grid .panel-hdr { margin:0; }
+#live-quote-header { flex-wrap:wrap; gap:8px; }
+#live-quote-header .btn { color:var(--accent); border-color:var(--accent); }
+#live-steps, #live-controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+#live-steps { margin:0 0 10px; padding:10px 14px; background:var(--panel); border:1px solid var(--border); border-radius:8px; }
+#live-action:not(:empty) { flex-basis:100%; white-space:pre-line; }
+.live-split { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.35fr); gap:10px; }
+#live-options, #live-confirmation, #live-candidates { display:grid; gap:8px; }
+#live-candidates { max-height:170px; overflow:auto; }
+.live-choice { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.live-choice input[type=number] { width:105px; }
+#live-why { color:var(--buy); font-size:16px; }
+#live-history, #live-detail, #live-receipt { white-space:pre-line; line-height:1.75; }
+#live-history:empty, #live-receipt:empty, #live-action:empty, #live-supply:empty { display:none; }
+.live-scroll { overflow-x:auto; }
+#live-table { border-collapse:collapse; width:100%; font-size:12px; font-variant-numeric:tabular-nums; }
+#live-table th, #live-table td { padding:9px 6px; border-bottom:1px solid var(--border); text-align:right; white-space:pre; }
+#live-table th { color:var(--muted); font-size:11px; }
+#live-table :is(th,td):first-child { text-align:left; max-width:170px; white-space:pre-line; }
+#live-table tr.best { background:var(--buy-bg); color:var(--buy); }
+#live-error { font-weight:600; }
+#live-confirm { white-space:normal; padding:10px; }
 .live-grid textarea { background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; resize:vertical; padding:10px; font:14px/1.6 var(--sans); }
 .live-inputs { display:grid; gap:8px; grid-template-columns:repeat(3,minmax(0,1fr)); }
 .live-stack, #live-resolve { display:grid; min-width:0; gap:12px; }

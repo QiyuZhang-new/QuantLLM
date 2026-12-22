@@ -1,17 +1,22 @@
 """PAPER-only delivery. All ledger transitions go through the RunRuntime writer."""
+import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 from tokenx.config import canonical_json
+from tokenx.execution.comparison import ModelQuotes
 from tokenx.execution.meter import metered_ic
-from tokenx.schemas.models import ValidationError, validate_live_request, validate_reconciliation
+from tokenx.runtime.competition import Competition
+from tokenx.schemas.models import ValidationError, validate_comparison, validate_live_request, validate_reconciliation
 from tokenx.storage.journal import IdempotencyConflict, JournalWriteError
 
 
 class LiveExecution:
-    def __init__(self, runtime, provider):
+    def __init__(self, runtime, provider, autonomous=False):
         self.rt = runtime
         self.provider = provider
+        self.quotes = ModelQuotes(runtime)
+        self.competition = Competition(runtime, autonomous) if "competition" in runtime.cfg.raw else None
         self.pool = ThreadPoolExecutor(max_workers=runtime.cfg.rate["max_inflight"], thread_name_prefix="paper")
         self.answers = {}  # bounded, actor-private and memory-only
         self.receipts = {}
@@ -24,6 +29,8 @@ class LiveExecution:
         return self.rt.apply_command(kind, fields, "delivery", "internal")
 
     def list_offers(self):
+        if self.competition:
+            return self.competition.bootstrap()
         for inst in self.rt.cfg.instruments:
             result = self._apply("PlaceOrder", account_id="SELLER", instrument_id=inst.id,
                                  client_order_id="offer-" + inst.id, side="SELL", type="LIMIT",
@@ -31,19 +38,25 @@ class LiveExecution:
             if not result["accepted"]:
                 raise RuntimeError("Offer rejected: " + result["code"])
 
-    def market(self):
+    def market(self, *, operator=False):
         rt = self.rt
         with rt._lock:
-            rt.sync_paper_clock()
             balances = rt.projection.get_account_balances("BUYER")
+            verified = {r["instrument_id"] for r in rt.projection.reservations.values()
+                        if r["state"] == "SETTLED" and self.receipts.get(r["task_id"], {}).get("reported")}
             models = []
             for inst in rt.cfg.instruments:
                 if inst.model not in self.provider.allowed_models:
                     continue
                 book = rt.projection.get_book(inst.id)
                 models.append({"instrument_id": inst.id, "model": inst.model, "asks": book["asks"],
+                               "bids": book["bids"], "verified": inst.id in verified,
+                               "light": self.competition.supply(inst.id) if operator and self.competition else None,
                                "position": balances["positions"][inst.id]})
             return {"models": models, "cash_free_u": balances["cash_free_u"], "expiry_ms": rt.cfg.expiry_ms,
+                    "profile": rt.cfg.raw.get("competition", {}).get("profile", "paper"),
+                    "autonomous": bool(self.competition and self.competition.autonomous),
+                    "asof_seq": rt.engine.last_seq(), "simulated_gateway": self.provider.simulated,
                     "meter": "meter-v1", "lot_ic": rt.cfg.lot_ic, "tick_size_u": rt.cfg.tick_size_u,
                     "recent": list(rt.projection.tasks)[-32:][::-1],
                     "pending": [r["task_id"] for r in rt.projection.reservations.values()
@@ -59,45 +72,49 @@ class LiveExecution:
         plan = rt.task_mgr.plan_live_call(est, rt.projection.get_account_balances("BUYER"),
                                          rt.projection.get_book(iid, depth=1000), req["budget_u"],
                                          req["max_price_ticks"], req["auto_buy"])
-        ok, reason = rt.rate_tracker.can_dispatch("BUYER", ep, rt.queue.now_ms, est.input_upper + est.output_cap)
-        if not ok:
+        now = max(rt.queue.now_ms, time.time_ns() // 1_000_000)
+        ok, reason = rt.rate_tracker.can_dispatch("BUYER", ep, now, est.input_upper + est.output_cap)
+        if now >= rt.cfg.expiry_ms:
+            plan["reason"] = "EXPIRED"
+        elif not ok:
             plan["reason"] = reason
         return ep, plan
 
     def estimate(self, body):
         req = validate_live_request(body)
         with self.rt._lock:
-            self.rt.sync_paper_clock()
             return self._plan(req)[1]
 
-    def submit(self, body, actor, key):
-        req = validate_live_request(body, confirm=True)
+    def submit(self, body, actor, key, *, comparison=False):
+        if self.competition and actor in self.competition.spec["accounts"] and actor != "BUYER":
+            raise ValidationError("FORBIDDEN", "策略账户仅可交易。", status_code=403)
+        req = (validate_comparison if comparison else validate_live_request)(body, confirm=True)
         rt = self.rt
         with rt._lock:
             if rt.stopped or rt.mode != "PAPER" or not key:
                 raise ValidationError("LIVE_DISABLED", "Live dispatch disabled", status_code=403)
-            fp = rt._compute_fingerprint("LiveCall", actor, req)
+            fp = rt._compute_fingerprint("ConfirmQuote" if comparison else "LiveCall", actor, req)
             prev = rt.journal.lookup_idempotency(rt.run_id, actor, key)
             if prev:
                 if prev["fingerprint"] != fp:
                     raise IdempotencyConflict("Different request for the same key")
                 return self.status(prev["reply"]["result"]["task_id"], actor)
             rt.sync_paper_clock()
-            ep, plan = self._plan(req)
+            ep, plan = self.quotes.confirm(req, actor) if comparison else self._plan(req)
             if rt.queue.now_ms >= rt.cfg.expiry_ms:
                 raise ValidationError("EXPIRED", "合约已到期。")
             tid = "live-" + uuid4().hex
             # The first durable command claims this key before any purchase. Only
             # the creator continues. Repeats always read the existing task.
             created = rt.apply_command("CreateTask", {
-                "account_id": "BUYER", "task_id": tid, "kind": "CHAT", "workload_id": "paper_live",
+                "account_id": "BUYER", "task_id": tid, "kind": req.get("task_kind", "CHAT"), "workload_id": "paper_live",
                 "budget_u": req["budget_u"], "deadline_ms": rt.cfg.expiry_ms, "max_parallel": 1,
                 "max_price_ticks": req["max_price_ticks"], "allowed_instruments": [ep.instrument_id],
                 "max_child_lots": rt.cfg.risk["max_qty_lots"], "allow_external": False,
             }, actor, "internal", idem_key=key, fingerprint=fp)
             if not created["accepted"]:
                 raise ValidationError(created["code"], "Task rejected")
-            self._apply("RecordDecision", decision_id=tid, strategy_id="paper-deadline", account_id="BUYER",
+            self._apply("RecordDecision", decision_id=tid, strategy_id="paper-compare" if comparison else "paper-deadline", account_id="BUYER",
                         observed_seq=rt.engine.last_seq(), reason_code=plan["reason"] or "BUY_OR_USE_POSITION",
                         features_json=canonical_json({"task_id": tid, **plan}), intent_ids_json="[]")
             reason = plan["reason"] or self._procure(tid, plan)
@@ -124,7 +141,8 @@ class LiveExecution:
         rid = "res-" + tid
         reserve = self._apply("ReserveCall", account_id="BUYER", task_id=tid, item_id="chat",
                               reservation_id=rid, source="INTERNAL", instrument_id=ep.instrument_id,
-                              endpoint_id=ep.endpoint_id, quote_id=ep.quote_id, reserved_ic=plan["required_ic"],
+                              endpoint_id=ep.endpoint_id, quote_id=plan.get("comparison", {}).get("quote_id", ep.quote_id),
+                              reserved_ic=plan["required_ic"],
                               reserved_u=0, input_upper=plan["input_upper"], output_cap=req["output_cap"],
                               expires_at_ms=rt.cfg.expiry_ms)
         if not reserve["accepted"]:
@@ -187,7 +205,8 @@ class LiveExecution:
         if r["state"] != "DISPATCHED":
             return
         usage = receipt.get("usage")
-        meta = {"reported": usage, "upstream_credit": receipt.get("upstream_credit")}
+        meta = {"reported": usage, "upstream_credit": receipt.get("upstream_credit"),
+                "gateway_request_id": receipt.get("gateway_request_id")}
         self.receipts[tid] = meta
         reason = receipt.get("reason")
         if receipt["ok"]:
@@ -238,6 +257,7 @@ class LiveExecution:
             owner, answer = self.answers.get(tid, (None, None))
             bal = self.rt.projection.get_account_balances("BUYER")
             return {"task_id": tid, "model": self.rt.projection.instruments[iid]["model"],
+                    "simulated_gateway": self.provider.simulated,
                     "instrument_id": iid, "state": call.get("state", task["state"]),
                     "reason": "RECEIPT_ERROR" if tid in self.errors else task.get("reason_code"),
                     "estimate": trace["decisions"][0]["features"] if trace["decisions"] else {},
@@ -253,7 +273,7 @@ class LiveExecution:
             p = cmd["envelope"]["payload"]
             if "reported" in p:
                 tid = rt.projection.reservations[p["reservation_id"]]["task_id"]
-                self.receipts[tid] = {k: p.get(k) for k in ("reported", "upstream_credit")}
+                self.receipts[tid] = {k: p.get(k) for k in ("reported", "upstream_credit", "gateway_request_id")}
         for row in rt.journal.load_outbox(rt.run_id, ("SENDING", "PENDING")):
             known = row["state"] == "PENDING"
             self._fail(row["reservation_id"], "RECOVERED_UNSENT" if known else "RECOVERED_UNKNOWN", known)
